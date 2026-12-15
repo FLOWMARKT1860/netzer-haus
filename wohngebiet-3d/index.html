@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wohngebiet in 3D</title>
+<meta name="claude:search" content="Interaktives 3D-Modell eines Wohngebiets im Browser, gebaut aus offenen Kartendaten mit Gebäuden, Straßen, Bäumen, Gewässern und Gelände. Man verschiebt, dreht und zoomt die Ansicht wie in einer 3D-Karte und stellt Datum und Uhrzeit ein, um Sonnenstand und Schattenwurf zu sehen, auch nachts mit Straßenlaternen. Ähnlich einem einfachen Stadtmodell oder einer Schattensimulation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#151b21);--ink:light-dark(#17202a,#e8edf1);--mute:light-dark(#55616b,#9ba7b1);--soft:light-dark(#eef0f1,#222a31);--acc:#b4462f;--acc-ink:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#9cc5ea;color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0}
+#view canvas{display:block;touch-action:none;outline:none}
+header{position:fixed;top:12px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none}
+h1{margin:0;font-weight:700;font-size:clamp(28px,4.4vw,44px);line-height:1.05;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.35),0 2px 14px rgba(0,0,0,.25)}
+#hint{margin:6px 0 0;font-size:15px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+#compass{pointer-events:auto;flex:none;width:48px;height:48px;border-radius:50%;border:0;padding:0;background:var(--bg);color:var(--ink);box-shadow:0 3px 14px rgba(0,0,0,.25);cursor:pointer;display:grid;place-items:center}
+#compass svg{width:34px;height:34px;transition:transform .05s linear}
+#panel{position:fixed;left:14px;bottom:14px;width:min(390px,calc(100% - 28px));background:var(--bg);border-radius:16px;padding:12px 16px 14px;box-shadow:0 8px 30px rgba(0,0,0,.28)}
+#panel h2{margin:0;font-size:18px;font-weight:700}
+.head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#fold{background:none;border:0;color:var(--mute);font:600 15px Barlow,sans-serif;min-height:44px;padding:0 4px;cursor:pointer}
+#panel.closed .body{display:none}
+.views{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:6px 0 4px}
+button.v,button.now{min-height:44px;border:0;border-radius:10px;background:var(--soft);color:var(--ink);font:600 15px Barlow,sans-serif;cursor:pointer;padding:0 8px}
+button.v[aria-pressed=true]{background:var(--acc);color:var(--acc-ink)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+label.r{display:block;margin-top:8px;font-size:15px;color:var(--mute)}
+label.r output{float:right;color:var(--ink);font-weight:600}
+input[type=range]{width:100%;height:32px;margin:0;accent-color:var(--acc)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px}
+#sun{margin:4px 0 0;font-size:15px}
+#sun b{font-weight:600}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+details{font-size:14px;color:var(--mute);margin-top:2px}
+summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
+details p{margin:4px 0}
+details a{color:inherit}
+#load{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,calc(100% - 40px));background:var(--bg);border-radius:14px;padding:16px 18px;box-shadow:0 8px 30px rgba(0,0,0,.25);text-align:center}
+#load b{display:block;font-size:17px}
+#load span{font-size:14px;color:var(--mute)}
+#bar{height:6px;background:var(--soft);border-radius:3px;margin:10px 0 4px;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--acc)}
+#load.err #bar{display:none}
+@media (max-width:600px){
+  header{top:10px;left:10px;right:10px}
+  #hint{font-size:14px}
+  #panel{left:8px;right:8px;bottom:8px;width:auto;padding:8px 12px 10px;border-radius:14px}
+  label.r{margin-top:4px}
+}
+@media (prefers-reduced-motion:reduce){#compass svg{transition:none}}
+</style>
+</head>
+<body>
+<div id="view"></div>
+<header>
+  <div>
+    <h1>Wohngebiet in 3D</h1>
+    <p id="hint">Linke Maustaste verschieben · rechte Maustaste drehen · Mausrad zoomen</p>
+  </div>
+  <button id="compass" type="button" aria-label="Nach Norden ausrichten" title="Nach Norden ausrichten">
+    <svg viewBox="0 0 34 34" aria-hidden="true"><path d="M17 3 L23 18 L17 15 L11 18 Z" fill="#b4462f"/><path d="M17 31 L11 18 L17 21 L23 18 Z" fill="currentColor" opacity=".35"/><text x="17" y="30" text-anchor="middle" font-size="0" fill="currentColor">N</text></svg>
+  </button>
+</header>
+
+<section id="panel" aria-label="Ansicht und Sonnenstand">
+  <div class="head"><h2>Ansicht und Sonne</h2><button id="fold" type="button" aria-expanded="true">Sonne ausblenden</button></div>
+  <div class="views" role="group" aria-label="Kamera">
+    <button class="v" type="button" data-view="overview" aria-pressed="true">Übersicht</button>
+    <button class="v" type="button" data-view="point" aria-pressed="false">Dein Punkt</button>
+    <button class="v" type="button" data-view="street" aria-pressed="false">Straßenhöhe</button>
+  </div>
+  <div class="body">
+    <label class="r" for="date">Datum <output id="dateOut"></output></label>
+    <input type="range" id="date" min="1" max="365" value="172">
+    <label class="r" for="time">Uhrzeit <output id="timeOut"></output></label>
+    <input type="range" id="time" min="240" max="1410" step="5" value="750">
+    <div class="row"><p id="sun"></p><button class="now" id="now" type="button">Jetzt</button></div>
+    <label class="chk"><input type="checkbox" id="trees" checked> Bäume zeigen</label>
+    <details>
+      <summary>Datenquellen und Hinweise</summary>
+      <p>Gebäude, Straßen, Gewässer und Flächen: <a href="https://overturemaps.org">Overture Maps Foundation</a>, enthält Daten von © OpenStreetMap-Mitwirkenden (ODbL). Gelände: Terrain Tiles (AWS Open Data, u.&nbsp;a. SRTM).</p>
+      <p>Gebäudehöhen sind teils gemessen, teils geschätzt; Dachformen sind angenommen. Bäume sind nach Regeln gesetzt und stehen nicht an ihren echten Plätzen. Die Umgebung außerhalb des Kartenausschnitts ist schematisch.</p>
+    </details>
+  </div>
+</section>
+
+<div id="load" role="status"><b>Lade Kartendaten …</b><div id="bar"><i></i></div><span id="prog">0 KB</span></div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+
+const $ = s => document.querySelector(s);
+const V3 = THREE.Vector3;
+const EXPECT = 687849;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const touch = matchMedia('(pointer: coarse)').matches;
+if (touch) $('#hint').textContent = 'Ein Finger verschiebt · zwei Finger drehen und zoomen';
+const loadEl = $('#load');
+const fail = msg => { loadEl.hidden = false; loadEl.classList.add('err'); loadEl.querySelector('b').textContent = msg; $('#prog').textContent = ''; };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+async function getData(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const reader = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    $('#prog').textContent = Math.round(got / 1024) + ' von ' + Math.round(EXPECT / 1024) + ' KB';
+    $('#bar i').style.width = Math.min(100, got / EXPECT * 100) + '%';
+  }
+  const buf = new Uint8Array(got); let o = 0;
+  for (const p of parts) { buf.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+const i16 = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Int16Array(u.buffer); };
+
+let data, renderer;
+try { data = await getData('data.json'); } catch (e) { fail('Kartendaten konnten nicht geladen werden.'); throw e; }
+await Promise.race([document.fonts.load('600 20px Barlow'), new Promise(r => setTimeout(r, 1500))]);
+try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch (e) { fail('Dein Browser kann kein WebGL darstellen.'); throw e; }
+$('#prog').textContent = 'Baue Szene …';
+await new Promise(r => setTimeout(r, 20));
+
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const view = $('#view');
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 14000);
+
+/* ---------- terrain ---------- */
+const M = data.meta, H = M.H, OUT = M.OUT;
+const tIn = i16(data.terrainIn), tOut = i16(data.terrainOut);
+function sampleGrid(t, n, step, half, x, z) {
+  let c = (x + half) / step, r = (z + half) / step;
+  c = clamp(c, 0, n - 1.001); r = clamp(r, 0, n - 1.001);
+  const c0 = c | 0, r0 = r | 0, dc = c - c0, dr = r - r0, i = r0 * n + c0;
+  return ((t[i] * (1 - dc) + t[i + 1] * dc) * (1 - dr) + (t[i + n] * (1 - dc) + t[i + n + 1] * dc) * dr) / 10;
+}
+const groundAt = (x, z) => (Math.abs(x) <= H && Math.abs(z) <= H)
+  ? sampleGrid(tIn, M.nIn, M.stepIn, H, x, z) : sampleGrid(tOut, M.nOut, M.stepOut, OUT, x, z);
+
+function grid(t, n, step, half, skip) {
+  const pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const i = r * n + c;
+    pos[i * 3] = -half + c * step; pos[i * 3 + 1] = t[i] / 10; pos[i * 3 + 2] = -half + r * step;
+    uv[i * 2] = c / (n - 1); uv[i * 2 + 1] = 1 - r / (n - 1);
+  }
+  for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) {
+    if (skip && skip(r, c)) continue;
+    const a = r * n + c, b = a + 1, d = a + n, e = d + 1;
+    idx.push(a, d, b, b, d, e);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+/* ground texture of the detailed square */
+const S = Math.min(4096, renderer.capabilities.maxTextureSize);
+const cv = document.createElement('canvas'); cv.width = cv.height = S;
+const ctx = cv.getContext('2d');
+const k = S / (2 * H);
+const px = v => (v + H) * k;
+function poly(rings) { ctx.beginPath(); for (const r of rings) { for (let i = 0; i < r.length; i += 2) i ? ctx.lineTo(px(r[i]), px(r[i + 1])) : ctx.moveTo(px(r[i]), px(r[i + 1])); ctx.closePath(); } }
+function line(p) { ctx.beginPath(); for (let i = 0; i < p.length; i += 2) i ? ctx.lineTo(px(p[i]), px(p[i + 1])) : ctx.moveTo(px(p[i]), px(p[i + 1])); }
+
+const AREA = {
+  lc_forest: '#86a862', lc_shrub: '#a9c07c', lc_crop: '#d7cd95', lc_grass: '#b6cd86', lc_wetland: '#9fc2a2',
+  residential: '#bfce98', meadow: '#b2cf7e', farmland: '#d9ce93', grass: '#a6cc72', park: '#a6cc72', village_green: '#a6cc72',
+  garden: '#aacf76', flowerbed: '#c9b47c', allotments: '#b4c784', orchard: '#b6cf82', plant_nursery: '#b3c98a', farmyard: '#d0c6a8',
+  playground: '#d6c99c', commercial: '#d2cec6', industrial: '#cdc8bf', university: '#d0ccc3', school: '#d0ccc3',
+  parking: '#bcbbb7', parking_space: '#b3b2ae', motorcycle_parking: '#b3b2ae', bicycle_parking: '#b3b2ae', substation: '#c3c0b9', transformer: '#c3c0b9'
+};
+const prio = a => a.c.startsWith('lc_') ? 0 : a.c === 'residential' ? 1 : ['meadow', 'farmland', 'grass'].includes(a.c) ? 2 : (a.s === 'infra' || a.c.includes('parking')) ? 4 : 3;
+ctx.fillStyle = '#bccf8c'; ctx.fillRect(0, 0, S, S);
+const stripe = document.createElement('canvas'); stripe.width = stripe.height = 8;
+{ const s = stripe.getContext('2d'); s.fillStyle = 'rgba(120,100,50,.14)'; s.fillRect(0, 0, 8, 3); }
+for (const a of [...data.areas].sort((x, y) => prio(x) - prio(y))) {
+  const c = AREA[a.c]; if (!c) continue;
+  for (const p of [a.p]) { poly(p); ctx.fillStyle = c; ctx.fill('evenodd'); }
+  if (a.c === 'farmland' || a.c === 'lc_crop') { const pat = ctx.createPattern(stripe, 'repeat'); pat.setTransform(new DOMMatrix().rotate((a.p[0][0] * 7) % 180).scale(k * 0.8)); ctx.fillStyle = pat; ctx.fill('evenodd'); }
+  if (a.c.includes('parking')) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 0.15 * k; ctx.stroke(); }
+}
+{ // fine noise so surfaces do not look flat
+  const nz = document.createElement('canvas'); nz.width = nz.height = 128;
+  const nc = nz.getContext('2d'), im = nc.createImageData(128, 128);
+  for (let i = 0; i < im.data.length; i += 4) { const v = 205 + Math.random() * 50; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  nc.putImageData(im, 0, 0);
+  ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.3; ctx.fillStyle = ctx.createPattern(nz, 'repeat'); ctx.fillRect(0, 0, S, S); ctx.restore();
+}
+ctx.lineCap = ctx.lineJoin = 'round';
+for (const w of data.waterPolys) { poly(w.p); ctx.fillStyle = '#7db1d6'; ctx.fill('evenodd'); ctx.strokeStyle = '#5d95bf'; ctx.lineWidth = 0.4 * k; ctx.stroke(); }
+for (const w of data.waterLines) { line(w.p); ctx.strokeStyle = '#6aa5d1'; ctx.lineWidth = (w.c === 'stream' ? 2.2 : 1.2) * k; ctx.stroke(); }
+
+const RW = { primary: 8, secondary: 7.5, tertiary: 7, residential: 6, unclassified: 5.5, living_street: 5, pedestrian: 5, service: 3.4, unknown: 4, track: 3, footway: 2, path: 1.4, cycleway: 2.2, steps: 2, bridleway: 2, rail: 3.4 };
+const RC = { primary: '#8c8e92', secondary: '#8c8e92', tertiary: '#909296', residential: '#95979b', unclassified: '#9a9c9f', living_street: '#a3a4a6', pedestrian: '#c8c1b2', service: '#a0a1a3', unknown: '#a0a1a3', track: '#c4ad86', footway: '#d4c6a8', path: '#cbb994', cycleway: '#bba99b', steps: '#beb4a1', bridleway: '#c4ad86' };
+const CAR = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'service', 'unknown']);
+const roads = [...data.roads].sort((a, b) => (RW[a.c] || 3) - (RW[b.c] || 3));
+for (const r of roads) if (CAR.has(r.c)) { line(r.p); ctx.strokeStyle = '#cbc8c0'; ctx.lineWidth = ((RW[r.c] || 4) + 1.8) * k; ctx.stroke(); }
+for (const r of roads) {
+  line(r.p);
+  if (r.c === 'rail') {
+    ctx.strokeStyle = '#a39b8e'; ctx.lineWidth = 3.4 * k; ctx.stroke();
+    ctx.setLineDash([0.3 * k, 0.6 * k]); ctx.strokeStyle = '#6d5a47'; ctx.lineWidth = 2.4 * k; ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = '#555'; ctx.lineWidth = 1.5 * k; ctx.stroke(); ctx.strokeStyle = '#a39b8e'; ctx.lineWidth = 1.2 * k; ctx.stroke();
+    continue;
+  }
+  ctx.strokeStyle = RC[r.c] || '#a0a1a3'; ctx.lineWidth = (RW[r.c] || 3) * k;
+  if (r.c === 'path' || r.c === 'track') ctx.setLineDash([2.5 * k, 1.2 * k]);
+  ctx.stroke(); ctx.setLineDash([]);
+  if (r.c === 'primary' || r.c === 'secondary') { ctx.setLineDash([3 * k, 6 * k]); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 0.15 * k; ctx.stroke(); ctx.setLineDash([]); }
+}
+/* street names along the roads */
+const labelPts = [];
+function textAlong(p, text, size, color, italic) {
+  let P = []; for (let i = 0; i < p.length; i += 2) P.push([px(p[i]), px(p[i + 1])]);
+  if (P.at(-1)[0] < P[0][0]) P.reverse();
+  const L = [0]; for (let i = 1; i < P.length; i++) L.push(L[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  ctx.font = `${italic ? 'italic ' : ''}600 ${size}px Barlow, sans-serif`;
+  const w = ctx.measureText(text).width, total = L.at(-1);
+  if (w > total * 0.92) return;
+  const at = d => { let i = 1; while (i < L.length - 1 && L[i] < d) i++; const t = (d - L[i - 1]) / ((L[i] - L[i - 1]) || 1); const [x0, y0] = P[i - 1], [x1, y1] = P[i]; return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, Math.atan2(y1 - y0, x1 - x0)]; };
+  const starts = total > 5 * w ? [total / 4 - w / 2, total * 3 / 4 - w / 2] : [(total - w) / 2];
+  for (const pass of [0, 1]) for (const s0 of starts) {
+    let s = s0;
+    for (const ch of text) {
+      const cw = ctx.measureText(ch).width, [x, y, a] = at(s + cw / 2);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      if (pass === 0) { ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = size * 0.2; ctx.strokeText(ch, -cw / 2, 0); }
+      else { ctx.fillStyle = color; ctx.fillText(ch, -cw / 2, 0); labelPts.push(x / k - H, y / k - H); }
+      ctx.restore(); s += cw;
+    }
+  }
+}
+ctx.textBaseline = 'middle';
+for (const l of data.labels) textAlong(l.p, l.n, (l.w ? 4 : 4.8) * k, l.w ? '#2f6f9f' : 'rgba(35,40,45,.85)', !!l.w);
+
+const groundTex = new THREE.CanvasTexture(cv);
+groundTex.colorSpace = THREE.SRGBColorSpace;
+groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const inner = new THREE.Mesh(grid(tIn, M.nIn, M.stepIn, H), new THREE.MeshLambertMaterial({ map: groundTex }));
+inner.receiveShadow = true;
+scene.add(inner);
+
+/* schematic surroundings */
+function rand(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+{
+  const R = rand(1860), oc = document.createElement('canvas'); oc.width = oc.height = 1024;
+  const o = oc.getContext('2d'), ko = 1024 / (2 * OUT);
+  o.fillStyle = '#b6ca88'; o.fillRect(0, 0, 1024, 1024);
+  const FIELD = ['#b3cc7f', '#c3cc8a', '#d6cc93', '#a9c676', '#cdc68e', '#9fbe6d', '#bfd08c'];
+  for (let i = 0; i < 900; i++) {
+    const x = R() * 1024, y = R() * 1024, w = (70 + R() * 260) * ko, h = (40 + R() * 140) * ko;
+    o.save(); o.translate(x, y); o.rotate(0.35 + (R() - 0.5) * 0.5); o.fillStyle = R() < 0.1 ? '#7e9f5b' : FIELD[(R() * FIELD.length) | 0]; o.fillRect(-w / 2, -h / 2, w, h); o.restore();
+  }
+  const ot = new THREE.CanvasTexture(oc); ot.colorSpace = THREE.SRGBColorSpace; ot.anisotropy = 4;
+  const k0 = (OUT - H) / M.stepOut, k1 = (OUT + H) / M.stepOut;
+  const outer = new THREE.Mesh(grid(tOut, M.nOut, M.stepOut, OUT, (r, c) => r >= k0 && r < k1 && c >= k0 && c < k1), new THREE.MeshLambertMaterial({ map: ot }));
+  outer.receiveShadow = true;
+  scene.add(outer);
+}
+
+/* ---------- buildings ---------- */
+const pal = a => a.map(h => new THREE.Color(h));
+const WALLS = pal(['#f2ede4', '#ece3d3', '#f5f0e3', '#ead9bf', '#f0e5cc', '#e3e5e2', '#f1e6da', '#e5d5bf', '#f4f1ea', '#dfe2df']);
+const COMM = pal(['#dcdad5', '#d2d5d7', '#e3dfd6']), AGRI = pal(['#c7b597', '#b9a78b', '#d1c4aa']), SHED = pal(['#e1dcd3', '#d6d1c7']);
+const ROOFS = pal(['#9c4430', '#a64f38', '#843c2c', '#5a5754', '#4b4947', '#8a5a44', '#b0583d', '#6f6865', '#94402f']);
+const AGROOF = pal(['#8f8a82', '#a0573f', '#7b7670']), FLATS = pal(['#9b9a96', '#8f8e8a', '#a7a49d', '#7f8b69', '#878581']);
+const wallCol = b => b.k === 1 ? COMM[b.c % 3] : b.k === 2 ? AGRI[b.c % 3] : b.k === 3 ? SHED[b.c % 2] : WALLS[b.c % WALLS.length];
+const roofCol = b => b.r ? (b.k === 2 ? AGROOF[(b.c >> 3) % 3] : ROOFS[(b.c >> 3) % ROOFS.length]) : FLATS[(b.c >> 3) % FLATS.length];
+
+const W = { P: [], N: [], C: [], U: [] }, RF = { P: [], N: [], C: [] };
+const _e1 = new V3(), _e2 = new V3(), _n = new V3();
+function tri(T, a, b, c, col, uv, orient) {
+  _e1.subVectors(b, a); _e2.subVectors(c, a); _n.crossVectors(_e1, _e2);
+  if (orient && _n.dot(orient) < 0) { [b, c] = [c, b]; _n.negate(); if (uv) uv = [uv[0], uv[2], uv[1]]; }
+  _n.normalize();
+  for (const v of [a, b, c]) { T.P.push(v.x, v.y, v.z); T.N.push(_n.x, _n.y, _n.z); T.C.push(col.r, col.g, col.b); }
+  if (T.U) for (const u of uv) T.U.push(u[0], u[1]);
+}
+const UP = new V3(0, 1, 0), WU = 12.8, WV = 5.8; // window texture: 4 windows x 2 floors
+const named = [];
+for (const b of data.buildings) {
+  let p = b.p, n = p.length / 2, s = 0;
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; s += p[2 * i] * -p[2 * j + 1] - p[2 * j] * -p[2 * i + 1]; }
+  if (s < 0) { const q = []; for (let i = n - 1; i >= 0; i--) q.push(p[2 * i], p[2 * i + 1]); p = q; }
+  const wc = wallCol(b), rc = roofCol(b), g0 = b.b + 0.4, plain = b.k === 2 || b.k === 3;
+  let u = (b.c % 7) * 1.1;
+  const vb = (b.b - g0) / WV, ve = (b.e - g0) / WV;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, x1 = p[2 * i], z1 = p[2 * i + 1], x2 = p[2 * j], z2 = p[2 * j + 1], len = Math.hypot(x2 - x1, z2 - z1);
+    const A = new V3(x1, b.b, z1), B = new V3(x2, b.b, z2), C = new V3(x2, b.e, z2), D = new V3(x1, b.e, z1);
+    const uA = plain ? [0.02, 0.02] : [u / WU, vb], uB = plain ? uA : [(u + len) / WU, vb], uC = plain ? uA : [(u + len) / WU, ve], uD = plain ? uA : [u / WU, ve];
+    tri(W, A, B, C, wc, [uA, uB, uC]); tri(W, A, C, D, wc, [uA, uC, uD]);
+    u += len;
+  }
+  if (b.r) {
+    const q = b.q, Q = [0, 1, 2, 3].map(i => new V3(q[2 * i], b.e, q[2 * i + 1]));
+    const top = b.e + b.h, L = Q[0].distanceTo(Q[1]), Wd = Q[1].distanceTo(Q[2]);
+    const ctr = Q[0].clone().add(Q[2]).multiplyScalar(0.5), d = Q[1].clone().sub(Q[0]).divideScalar(L);
+    const half = b.r === 1 ? L / 2 : Math.max(0, (L - Wd) / 2);
+    const R0 = ctr.clone().addScaledVector(d, -half).setY(top), R1 = ctr.clone().addScaledVector(d, half).setY(top);
+    tri(RF, Q[0], Q[1], R1, rc, null, UP); tri(RF, Q[0], R1, R0, rc, null, UP);
+    tri(RF, Q[2], Q[3], R0, rc, null, UP); tri(RF, Q[2], R0, R1, rc, null, UP);
+    if (b.r === 2) { tri(RF, Q[1], Q[2], R1, rc, null, UP); tri(RF, Q[3], Q[0], R0, rc, null, UP); }
+    else { // gable walls, set back to the wall line under the eaves
+      const inn = v => { const t = ctr.clone().setY(v.y).sub(v); t.y = 0; return v.clone().addScaledVector(t.normalize(), 0.5); };
+      for (const [a, c, r, dir] of [[Q[1], Q[2], R1, d], [Q[3], Q[0], R0, d.clone().negate()]]) {
+        const ai = inn(a), ci = inn(c), back = a.clone().sub(ai).dot(dir), ri = r.clone().addScaledVector(dir, -Math.abs(back));
+        const uv = v => plain ? [0.02, 0.02] : [(v.distanceTo(ai) + b.c % 5) / WU, (v.y - g0) / WV];
+        tri(W, ai, ci, ri, wc, [uv(ai), uv(ci), uv(ri)], dir);
+      }
+    }
+  } else {
+    const contour = []; for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(p[2 * i], p[2 * i + 1]));
+    for (const [a, c, e] of THREE.ShapeUtils.triangulateShape(contour, [])) tri(RF, new V3(p[2 * a], b.e, p[2 * a + 1]), new V3(p[2 * c], b.e, p[2 * c + 1]), new V3(p[2 * e], b.e, p[2 * e + 1]), rc, null, UP);
+  }
+  if (b.n) { let cx = 0, cz = 0; for (let i = 0; i < n; i++) { cx += p[2 * i]; cz += p[2 * i + 1]; } named.push([b.n, cx / n, b.e + b.h + 3, cz / n]); }
+}
+function geom(T) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(T.P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(T.N, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(T.C, 3));
+  if (T.U) g.setAttribute('uv', new THREE.Float32BufferAttribute(T.U, 2));
+  return g;
+}
+function winCanvas(lit) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const x = c.getContext('2d'), R = rand(7);
+  x.fillStyle = lit ? '#000' : '#fff'; x.fillRect(0, 0, 256, 128);
+  for (let row = 0; row < 2; row++) for (let col = 0; col < 4; col++) {
+    const ox = col * 64, oy = row * 64, on = R() < 0.55;
+    if (lit) { x.fillStyle = on ? '#fff' : '#000'; x.fillRect(ox + 21, oy + 20, 22, 25); continue; }
+    x.fillStyle = '#d9d5cd'; x.fillRect(ox + 19, oy + 18, 26, 29);
+    const gr = x.createLinearGradient(0, oy + 20, 0, oy + 45); gr.addColorStop(0, '#6d7a88'); gr.addColorStop(1, '#3f4954');
+    x.fillStyle = gr; x.fillRect(ox + 21, oy + 20, 22, 25);
+    x.fillStyle = '#c9c4ba'; x.fillRect(ox + 18, oy + 47, 28, 3);
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: winCanvas(false), emissive: new THREE.Color('#ffbf6e'), emissiveMap: winCanvas(true), emissiveIntensity: 0 });
+const walls = new THREE.Mesh(geom(W), wallMat);
+const roofs = new THREE.Mesh(geom(RF), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+for (const m of [walls, roofs]) { m.castShadow = m.receiveShadow = true; scene.add(m); }
+
+/* ---------- trees ---------- */
+const trees = new THREE.Group(); scene.add(trees);
+{
+  const td = i16(data.trees), nT = td.length / 5, cnt = [0, 0, 0, 0];
+  for (let i = 0; i < nT; i++) cnt[td[i * 5 + 4]]++;
+  const trunkG = new THREE.CylinderGeometry(0.13, 0.2, 1, 5).translate(0, 0.5, 0);
+  const roundG = new THREE.DodecahedronGeometry(1, 0), coneG = new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0);
+  const crownMat = new THREE.MeshLambertMaterial({ flatShading: true });
+  const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: '#6b5643' }), nT - cnt[2]);
+  const rounds = new THREE.InstancedMesh(roundG, crownMat, cnt[0] + cnt[2] + cnt[3]);
+  const cones = new THREE.InstancedMesh(coneG, crownMat, Math.max(1, cnt[1]));
+  const GREEN = [pal(['#5b8a3a', '#6a9641', '#4f7e35', '#78a046', '#5f8f3c']), pal(['#3d6a3b', '#355f37', '#46733f']), pal(['#6a9547', '#5b8a3f', '#7aa04d']), pal(['#7aa24a', '#86aa52'])];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new V3(), sc = new V3();
+  let it = 0, ir = 0, ic = 0;
+  for (let i = 0; i < nT; i++) {
+    const x = td[i * 5] / 10, y = td[i * 5 + 1] / 10, z = td[i * 5 + 2] / 10, s = td[i * 5 + 3] / 100, t = td[i * 5 + 4];
+    const j = ((i * 2654435761) >>> 0) / 4294967296, j2 = ((i * 40503 + 17) % 1000) / 1000;
+    q.setFromAxisAngle(UP, j * 6.28);
+    const col = GREEN[t][(i * 7) % GREEN[t].length];
+    if (t !== 2) {
+      const th = t === 0 ? 2.4 * s : t === 3 ? 1.5 * s : 1.3 * s;
+      m4.compose(pos.set(x, y - 0.2, z), q, sc.set(s * (t === 1 ? 1.1 : 1), th + 0.5, s * (t === 1 ? 1.1 : 1))); trunks.setMatrixAt(it++, m4);
+    }
+    if (t === 1) {
+      m4.compose(pos.set(x, y + 1.1 * s, z), q, sc.set(2.3 * s, 8.5 * s * (0.85 + j2 * 0.3), 2.3 * s)); cones.setMatrixAt(ic, m4); cones.setColorAt(ic++, col);
+    } else {
+      const r = t === 0 ? 2.7 * s : t === 3 ? 2.1 * s : 1.5 * s, cy = t === 0 ? 2.4 * s + 2.1 * s : t === 3 ? 1.5 * s + 1.5 * s : 0.85 * s;
+      m4.compose(pos.set(x, y + cy, z), q, sc.set(r * (0.9 + j2 * 0.2), r * (t === 2 ? 0.75 : 1.05), r * (1.1 - j2 * 0.2))); rounds.setMatrixAt(ir, m4); rounds.setColorAt(ir++, col);
+    }
+  }
+  for (const m of [rounds, cones]) { m.castShadow = true; m.receiveShadow = true; }
+  trunks.castShadow = true;
+  trees.add(trunks, rounds, cones);
+}
+
+/* ---------- street lamps ---------- */
+const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#c9ccce' });
+let glow;
+{
+  const L = data.lamps, nL = L.length / 3;
+  const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.08, 5.6, 5).translate(0, 2.8, 0), new THREE.MeshLambertMaterial({ color: '#6c7176' }), nL);
+  const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.65, 0.16, 0.3).translate(0.22, 5.62, 0), lampHeadMat, nL);
+  const m4 = new THREE.Matrix4(), gp = new Float32Array(nL * 3);
+  for (let i = 0; i < nL; i++) {
+    m4.makeTranslation(L[i * 3], L[i * 3 + 1], L[i * 3 + 2]); poles.setMatrixAt(i, m4); heads.setMatrixAt(i, m4);
+    gp[i * 3] = L[i * 3] + 0.22; gp[i * 3 + 1] = L[i * 3 + 1] + 5.4; gp[i * 3 + 2] = L[i * 3 + 2];
+  }
+  poles.castShadow = true;
+  const gc = document.createElement('canvas'); gc.width = gc.height = 64;
+  const gx = gc.getContext('2d'), rg = gx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  rg.addColorStop(0, 'rgba(255,236,190,1)'); rg.addColorStop(0.25, 'rgba(255,205,130,.55)'); rg.addColorStop(1, 'rgba(255,190,110,0)');
+  gx.fillStyle = rg; gx.fillRect(0, 0, 64, 64);
+  const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(gp, 3));
+  glow = new THREE.Points(gg, new THREE.PointsMaterial({ size: 9, map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  glow.visible = false;
+  scene.add(poles, heads, glow);
+}
+
+/* ---------- labels and the marker ---------- */
+const sprites = [];
+function label(text, strong) {
+  const f = 44, c = document.createElement('canvas'), x = c.getContext('2d');
+  x.font = `600 ${f}px Barlow, sans-serif`;
+  c.width = Math.ceil(x.measureText(text).width) + 40; c.height = 72;
+  x.font = `600 ${f}px Barlow, sans-serif`;
+  x.fillStyle = strong ? '#b4462f' : 'rgba(255,255,255,.94)';
+  x.beginPath(); x.roundRect(2, 2, c.width - 4, c.height - 4, 30); x.fill();
+  x.fillStyle = strong ? '#fff' : '#1d252c'; x.textBaseline = 'middle'; x.fillText(text, 20, c.height / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, sizeAttenuation: false, depthTest: !strong, transparent: true }));
+  s.center.set(0.5, 0); s.renderOrder = strong ? 20 : 10; s.userData = { ar: c.width / c.height, px: strong ? 30 : 24 };
+  sprites.push(s); scene.add(s); return s;
+}
+for (const [n, x, y, z] of named) label(n).position.set(x, y, z);
+const g00 = groundAt(0, 0);
+const pin = new THREE.Group();
+{
+  const red = new THREE.MeshLambertMaterial({ color: '#d0432c', emissive: '#5a120a' });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.9, 3.4, 18), red); cone.rotation.x = Math.PI; cone.position.y = 1.7;
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(1.35, 20, 14), red); ball.position.y = 3.8;
+  cone.castShadow = ball.castShadow = true;
+  pin.add(cone, ball);
+}
+pin.position.set(0, g00, 0); scene.add(pin);
+const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.9, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#d0432c', transparent: true, depthWrite: false }));
+ring.position.set(0, g00 + 0.25, 0); scene.add(ring);
+const pinLabel = label('Dein Punkt', true);
+
+/* ---------- light, sky and sun position ---------- */
+const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+sun.castShadow = true;
+const SM = touch ? 2048 : 4096;
+sun.shadow.mapSize.set(SM, SM);
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.5;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 3000;
+scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xdfeeff, 0x8b8f6c, 1.0);
+scene.add(hemi);
+scene.fog = new THREE.Fog(0xcfe0ee, 1400, 6000);
+scene.background = new THREE.Color();
+const sunDir = new V3(0, 1, 0);
+const SKY = { day: new THREE.Color('#9cc5ea'), gold: new THREE.Color('#f0c39c'), night: new THREE.Color('#0d1729') };
+const HEMI = { day: new THREE.Color('#e2efff'), night: new THREE.Color('#33476a') };
+const SUNC = { day: new THREE.Color('#fff7ea'), low: new THREE.Color('#ffb06e') };
+
+const LAT = M.lat, LON = M.lon, YEAR = new Date().getFullYear();
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const DIRS = ['Nord', 'Nordost', 'Ost', 'Südost', 'Süd', 'Südwest', 'West', 'Nordwest'];
+const leap = (YEAR % 4 === 0 && YEAR % 100 !== 0) || YEAR % 400 === 0;
+$('#date').max = leap ? 366 : 365;
+function sunPos(ms) {
+  const r = Math.PI / 180, d = ms / 864e5 + 2440587.5 - 2451545.0;
+  const g = (357.529 + 0.98560028 * d) * r, ql = 280.459 + 0.98564736 * d;
+  const L = (ql + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * r, e = (23.439 - 0.00000036 * d) * r;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = ((18.697374558 + 24.06570982441908 * d) % 24 + 24) % 24;
+  const ha = (gmst * 15 + LON) * r - ra, la = LAT * r;
+  const el = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha));
+  const az = Math.atan2(-Math.sin(ha), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(ha));
+  return { el, az: (az + 2 * Math.PI) % (2 * Math.PI) };
+}
+const lastSunday = m => { const d = new Date(Date.UTC(YEAR, m + 1, 0)); return d.getUTCDate() - d.getUTCDay(); };
+const DST0 = Date.UTC(YEAR, 2, lastSunday(2), 2), DST1 = Date.UTC(YEAR, 9, lastSunday(9), 3);
+const dayDate = doy => new Date(Date.UTC(YEAR, 0, 1) + (doy - 1) * 864e5);
+function utcMs(doy, min) { const wall = dayDate(doy).getTime() + min * 6e4; return wall - (wall >= DST0 && wall < DST1 ? 2 : 1) * 36e5; }
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.round(m % 60)).padStart(2, '0');
+function riseSet(doy) {
+  let rise = null, set = null, prev = sunPos(utcMs(doy, 0)).el;
+  for (let m = 2; m <= 1440; m += 2) { const el = sunPos(utcMs(doy, m)).el; const h = -0.833 * Math.PI / 180; if (prev < h && el >= h) rise = m; if (prev >= h && el < h) set = m; prev = el; }
+  return [rise, set];
+}
+let night = 0;
+function updateSun() {
+  const doy = +$('#date').value, min = +$('#time').value, dd = dayDate(doy);
+  $('#dateOut').textContent = dd.getUTCDate() + '. ' + MONTHS[dd.getUTCMonth()];
+  $('#timeOut').textContent = hhmm(min) + ' Uhr';
+  const { el, az } = sunPos(utcMs(doy, min)), se = Math.sin(el);
+  sunDir.set(Math.sin(az) * Math.cos(el), Math.max(se, 0.02), -Math.cos(az) * Math.cos(el)).normalize();
+  const dayF = smooth(-0.1, 0.1, se), warm = (1 - smooth(0.02, 0.3, se)) * smooth(-0.12, 0, se);
+  night = 1 - smooth(-0.12, 0, se);
+  scene.background.copy(SKY.night).lerp(SKY.day, dayF).lerp(SKY.gold, warm * 0.55);
+  scene.fog.color.copy(scene.background).lerp(new THREE.Color('#ffffff'), 0.18 * dayF);
+  document.body.style.background = '#' + scene.background.getHexString();
+  sun.intensity = 2.5 * smooth(-0.01, 0.12, se);
+  sun.color.copy(SUNC.day).lerp(SUNC.low, warm);
+  hemi.intensity = 0.2 + 0.85 * dayF;
+  hemi.color.copy(HEMI.night).lerp(HEMI.day, dayF);
+  wallMat.emissiveIntensity = 1.1 * night;
+  lampHeadMat.color.set(night > 0.3 ? '#fff1c8' : '#c9ccce');
+  glow.visible = night > 0.05; glow.material.opacity = night;
+  const deg = Math.round(el * 180 / Math.PI), dir = DIRS[Math.round(az / (Math.PI / 4)) % 8];
+  const [r, s] = riseSet(doy);
+  $('#sun').innerHTML = '';
+  const b = document.createElement('b');
+  b.textContent = deg > 0 ? `Sonne ${deg}° hoch, ${dir}` : 'Sonne unter dem Horizont';
+  $('#sun').append(b, document.createElement('br'), (r !== null && s !== null) ? `Aufgang ${hhmm(r)} · Untergang ${hhmm(s)}` : '');
+}
+function setNow() {
+  const n = new Date(), start = new Date(n.getFullYear(), 0, 1);
+  $('#date').value = Math.floor((n - start) / 864e5) + 1;
+  $('#time').value = clamp(n.getHours() * 60 + n.getMinutes(), 240, 1410);
+  updateSun();
+}
+$('#date').addEventListener('input', updateSun);
+$('#time').addEventListener('input', updateSun);
+$('#now').addEventListener('click', setNow);
+{ const n = new Date(); $('#date').value = Math.floor((n - new Date(n.getFullYear(), 0, 1)) / 864e5) + 1; }
+updateSun();
+
+/* ---------- camera and controls ---------- */
+const controls = new MapControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.09;
+controls.screenSpacePanning = false;
+controls.maxPolarAngle = 1.55; controls.minDistance = 3; controls.maxDistance = 3200;
+controls.zoomToCursor = true;
+controls.listenToKeyEvents(window);
+
+function nearestStreet() {
+  // a spot on a street near the marker, looking along the street with no painted name right ahead
+  let best = null;
+  for (const r of data.roads) {
+    if (!CAR.has(r.c) || r.c === 'service') continue;
+    const p = r.p;
+    for (let i = 0; i < p.length - 2; i += 2) {
+      const ax = p[i], az = p[i + 1], dx = p[i + 2] - ax, dz = p[i + 3] - az, len = Math.hypot(dx, dz);
+      if (len < 0.5) continue;
+      for (let t = 0; t <= len; t += 4) {
+        const x = ax + dx / len * t, z = az + dz / len * t, d = Math.hypot(x, z);
+        if (d > 110) continue;
+        for (const sg of [1, -1]) {
+          const fx = dx / len * sg, fz = dz / len * sg;
+          let pen = d;
+          for (let j = 0; j < labelPts.length; j += 2) {
+            const rx = labelPts[j] - x, rz = labelPts[j + 1] - z, along = rx * fx + rz * fz;
+            if (along > -4 && along < 55 && Math.abs(rx * fz - rz * fx) < 7) { pen += 300; break; }
+          }
+          if (!best || pen < best.pen) best = { pen, x, z, dx: fx, dz: fz };
+        }
+      }
+    }
+  }
+  return best;
+}
+const VIEWS = {
+  overview: () => { const t = new V3(-120, 0, -230); t.y = groundAt(t.x, t.z); return [t.clone().add(new V3(520, 560, 760)), t]; },
+  point: () => [new V3(75, g00 + 80, 125), new V3(0, g00, 0)],
+  street: () => {
+    const s = nearestStreet();
+    if (!s) return VIEWS.point();
+    const { x, z, dx, dz } = s, tx = x + dx * 45, tz = z + dz * 45;
+    return [new V3(x, groundAt(x, z) + 1.7, z), new V3(tx, groundAt(tx, tz) + 1.2, tz)];
+  },
+};
+let anim = null;
+function fly(pos, tgt) {
+  if (reduced) { camera.position.copy(pos); controls.target.copy(tgt); controls.update(); return; }
+  anim = { t: performance.now(), p0: camera.position.clone(), q0: controls.target.clone(), p1: pos, q1: tgt };
+}
+function go(name, instant) {
+  const [p, t] = VIEWS[name]();
+  for (const b of document.querySelectorAll('button.v')) b.setAttribute('aria-pressed', b.dataset.view === name);
+  if (instant) { camera.position.copy(p); controls.target.copy(t); controls.update(); } else fly(p, t);
+}
+for (const b of document.querySelectorAll('button.v')) b.addEventListener('click', () => go(b.dataset.view));
+controls.addEventListener('start', () => { anim = null; for (const b of document.querySelectorAll('button.v')) b.setAttribute('aria-pressed', 'false'); });
+$('#compass').addEventListener('click', () => {
+  const off = camera.position.clone().sub(controls.target), h = Math.hypot(off.x, off.z);
+  fly(controls.target.clone().add(new V3(0, off.y, h)), controls.target.clone());
+});
+$('#fold').addEventListener('click', e => {
+  const closed = $('#panel').classList.toggle('closed');
+  e.currentTarget.textContent = closed ? 'Sonne einblenden' : 'Sonne ausblenden';
+  e.currentTarget.setAttribute('aria-expanded', !closed);
+});
+$('#trees').addEventListener('change', e => { trees.visible = e.target.checked; });
+if (innerWidth < 600) { $('#panel').classList.add('closed'); $('#fold').textContent = 'Sonne einblenden'; $('#fold').setAttribute('aria-expanded', 'false'); }
+
+function sizeSprites() {
+  const p11 = camera.projectionMatrix.elements[5], hh = view.clientHeight || 1;
+  for (const s of sprites) { const y = 2 * s.userData.px / (p11 * hh); s.scale.set(y * s.userData.ar, y, 1); }
+}
+const ro = new ResizeObserver(() => {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); sizeSprites();
+});
+ro.observe(view);
+
+let shadowSpan = 0;
+const arrow = $('#compass svg');
+function frame(now) {
+  if (anim) {
+    const t = Math.min(1, (now - anim.t) / 1400), e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+    camera.position.lerpVectors(anim.p0, anim.p1, e); controls.target.lerpVectors(anim.q0, anim.q1, e);
+    if (t >= 1) anim = null;
+  }
+  controls.update();
+  const tg = controls.target;
+  if (!anim) {
+    const cx = clamp(tg.x, -H - 250, H + 250), cz = clamp(tg.z, -H - 250, H + 250);
+    if (cx !== tg.x || cz !== tg.z) { camera.position.x += cx - tg.x; camera.position.z += cz - tg.z; tg.x = cx; tg.z = cz; }
+    const dy = (groundAt(tg.x, tg.z) - tg.y) * 0.2;
+    if (Math.abs(dy) > 0.002) { tg.y += dy; camera.position.y += dy; }
+  }
+  const floor = groundAt(camera.position.x, camera.position.z) + 1.4;
+  if (camera.position.y < floor) camera.position.y = floor;
+  const dist = camera.position.distanceTo(tg);
+  const span = clamp(dist * 0.75, 90, 900);
+  if (Math.abs(span - shadowSpan) / span > 0.15) {
+    shadowSpan = span; const c = sun.shadow.camera;
+    c.left = c.bottom = -span; c.right = c.top = span; c.updateProjectionMatrix();
+  }
+  sun.target.position.copy(tg); sun.position.copy(tg).addScaledVector(sunDir, 1500);
+  const ps = clamp(dist / 140, 1, 9), bob = reduced ? 0 : Math.sin(now / 420) * 0.4 * ps;
+  pin.scale.setScalar(ps); pin.position.y = g00 + bob;
+  ring.scale.setScalar(ps * (reduced ? 1 : 1 + 0.25 * Math.sin(now / 300)));
+  ring.visible = dist > 40;
+  pinLabel.position.set(0, g00 + 5.6 * ps + bob, 0);
+  for (const s of sprites) if (s !== pinLabel) s.visible = dist < 1300;
+  arrow.style.transform = `rotate(${controls.getAzimuthalAngle()}rad)`;
+  renderer.render(scene, camera);
+}
+go('overview', true);
+loadEl.hidden = true;
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
