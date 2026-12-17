@@ -33,8 +33,10 @@ function spatial(cell, n) {
 }
 
 /* ---------- the world as the vehicle feels it ---------- */
-function buildEnv(W) {
-  const H = W.H, ground = W.groundAt;
+export function buildEnv(W) {   // exported for tests
+  const H = W.H, st = W.streets;
+  // the built streets (strassen.js) where there are any, the terrain elsewhere
+  const ground = st ? (x, z) => st.heightAt(x, z) ?? W.groundAt(x, z) : W.groundAt;
   // walls: segments x1 z1 x2 z2
   const ws = Float32Array.from(W.walls), nW = ws.length / 4, wIdx = spatial(8, nW);
   for (let i = 0; i < nW; i++) { const a = ws[4 * i], b = ws[4 * i + 1], c = ws[4 * i + 2], d = ws[4 * i + 3]; wIdx.add(i, Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)); }
@@ -43,6 +45,7 @@ function buildEnv(W) {
   for (let i = 0; i < W.posts.length; i += 2) circ.push(W.posts[i], W.posts[i + 1], 0.1);
   for (let i = 0; i < W.trunks.length; i += 3) circ.push(W.trunks[i], W.trunks[i + 1], W.trunks[i + 2]);
   for (let i = 0; i < W.data.lamps.length; i += 3) circ.push(W.data.lamps[i], W.data.lamps[i + 2], 0.1);
+  if (st) { for (const [x, , z] of st.lamps) circ.push(x, z, 0.1); for (const [x, z, r] of st.poles) circ.push(x, z, r); }
   const cs = Float32Array.from(circ), nC = cs.length / 3, cIdx = spatial(8, nC);
   for (let i = 0; i < nC; i++) { const r = cs[3 * i + 2]; cIdx.add(i, cs[3 * i] - r, cs[3 * i + 1] - r, cs[3 * i] + r, cs[3 * i + 1] + r); }
   // bushes slow you down but do not stop you
@@ -84,7 +87,11 @@ function buildEnv(W) {
     return (px - out.x) ** 2 + (pz - out.z) ** 2;
   }
   const q = { x: 0, z: 0 };
+  // rolling resistance by the kind of the built surface: asphalt, gutter setts, curb, sidewalk pavers, paved strip,
+  // edging, footpath pavers, gravel, asphalt path
+  const SURF = [0.1, 0.3, 0.16, 0.18, 0.2, 0.22, 0.18, 0.45, 0.11];
   function friction(x, z) {
+    if (st) { const k = st.kindAt(x, z); if (k >= 0) return SURF[k] ?? 0.12; }
     let f = 9;   // m/s²: 0.12 street, 0.35 track, 0.6 and more meadow or field
     for (const i of rIdx.query(x, z, x, z, ids)) { const o = 6 * i, hw = rsA[o + 4]; if (rsA[o + 5] < f && segDist2(x, z, rsA[o], rsA[o + 1], rsA[o + 2], rsA[o + 3], q) <= hw * hw) f = rsA[o + 5]; }
     if (f < 0.6) return f;
@@ -249,7 +256,7 @@ function buildUI(touch) {
       <p><b>Rechts tippen</b>: Sprung (Ollie). <b>Trick</b>: Kickflip, mit Stick links ein Heelflip, mit Stick nach hinten ein Shove-it.</p>`
       : `<p><b>Pfeiltasten oder WASD</b>: vorn schubst an, hinten bremst, links und rechts lenkt.</p>
       <p><b>Leertaste</b>: Sprung (Ollie). <b>F</b>: Kickflip, mit links ein Heelflip, mit hinten ein Shove-it. <b>R</b> stellt dich neu auf, <b>Esc</b> beendet. Ein Gamepad geht auch.</p>`}
-      <p>In der Luft lenken dreht dich: 180 und 360 bringen Extrapunkte. Auf Wiesen rollt es schlecht, an Wänden und Bäumen stürzt du, wenn du zu schnell bist.</p>
+      <p>In der Luft lenken dreht dich: 180 und 360 bringen Extrapunkte. Hohe Bordsteine nimmst du mit einem Sprung, abgesenkte an den Einfahrten rollst du hoch. Auf Pflaster und Schotter rollt es zäher, auf Wiesen schlecht. An Wänden, Bäumen und Bordsteinen stürzt du, wenn du zu schnell bist.</p>
       <p class="port" hidden><b>Tipp</b>: Halte das Handy quer.</p>
       <button type="button" class="go">Los geht's</button>
     </div>`;
@@ -263,14 +270,15 @@ export async function createGame(W) {
   const { scene, camera, renderer, sun, sunDir } = W;
   const env = buildEnv(W), audio = createAudio(), ui = buildUI(W.touch);
   const input = { x: 0, y: 0 }, stick = { id: null, x0: 0, y0: 0, x: 0, y: 0 }, keys = new Set();
-  let veh = null, active = false, running = false, last = 0, acc = 0, score = 0, camYaw = 0, snap = true, msgT = 0, tipT = 0, roughT = 0, roughTold = false, savedFov = camera.fov;
+  let veh = null, active = false, running = false, last = 0, acc = 0, score = 0, camYaw = 0, snap = true, msgT = 0, tipT = 0, roughT = 0, roughTold = false, curbTold = false, savedFov = camera.fov;
   const camPos = new V3(), look = new V3();
   const emit = (type, d) => {
     if (type === 'pop') audio.pop();
     else if (type === 'land') {
       audio.land(clamp(d.air - 0.4, 0, 1)); navigator.vibrate?.(12);
       if (d.pts) { score += d.pts; showMsg(d.names.join(' + '), '+' + d.pts); }
-    } else if (type === 'bail') { audio.crash(); navigator.vibrate?.([50, 40, 70]); showMsg('Autsch!', d === 'wall' ? 'Zu schnell gegen das Hindernis' : 'Schief gelandet'); }
+    } else if (type === 'bail') { audio.crash(); navigator.vibrate?.([50, 40, 70]); showMsg('Autsch!', d === 'wall' ? 'Zu schnell gegen das Hindernis' : d === 'curb' ? 'Gegen den Bordstein: hoch kommst du mit einem Sprung' : 'Schief gelandet'); }
+    else if (type === 'curb' && !curbTold) { curbTold = true; showTip('Bordstein! Mit einem Sprung kommst du hoch.', 4); }
   };
   function showMsg(t, sub) {
     ui.msg.textContent = t;

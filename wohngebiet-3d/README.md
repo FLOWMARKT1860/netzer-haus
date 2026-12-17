@@ -19,8 +19,9 @@ Der Knopf „Losfahren mit dem Skateboard“ im Panel lädt `fahren.js` nach und
 - Handy: linker Daumen ist ein Stick (vorn anschubsen, hinten bremsen, links/rechts lenken). Rechts tippen springt (Ollie). Der Trick-Knopf macht einen Kickflip, mit Stick links einen Heelflip, mit Stick hinten einen Shove-it.
 - Computer: Pfeiltasten oder WASD, Leertaste springt, F macht einen Trick, R stellt neu auf, Esc beendet. Ein Gamepad geht auch.
 - In der Luft lenken dreht dich: 180 und 360 geben Extrapunkte. Wer rückwärts landet, dreht automatisch zurück (Revert).
-- Straßen, Wege und Einfahrten rollen gut, Wiesen und Felder bremsen. Erkannt wird das aus den Straßen der Karte und aus der Farbe des Luftbilds.
-- Wände, Baumstämme, Laternen und Carport-Pfosten sind Hindernisse. Wer zu schnell dagegen fährt, stürzt.
+- Du fährst auf der gebauten Straßenoberfläche (`strassen.js`). Asphalt rollt am besten, Pflaster, Rinnen und Schotter zäher, Wiesen und Felder bremsen stark. Abseits der Straßen kommt der Untergrund aus der Farbe des Luftbilds.
+- Hochborde (12 cm) halten die Rollen auf: hoch kommst du nur mit einem Sprung, zu schnell dagegen stürzt du. Abgesenkte Borde an Einfahrten (3 cm) und flache Borde im Neubaugebiet rollst du einfach hoch.
+- Wände, Baumstämme, Laternen, Schilderpfosten, Leitpfosten und Carport-Pfosten sind Hindernisse. Wer zu schnell dagegen fährt, stürzt.
 
 Aufbau, damit später ein Auto dazukommen kann:
 
@@ -29,8 +30,19 @@ Aufbau, damit später ein Auto dazukommen kann:
 | `fahren.js` | Was alle Fahrzeuge teilen: Steuerung (Touch, Tastatur, Gamepad), Kollisionen, Untergrund, Verfolgerkamera, Punkte, Töne |
 | `skateboard.js` | Fahrer und Brett, Arcade-Physik, Tricks. Die Schnittstelle eines Fahrzeugs steht oben in der Datei |
 | `index.html` | sammelt beim Bauen der Szene Wände, Stämme, Büsche und Pfosten und reicht sie als `world` an `fahren.js` |
+| `strassen.js` | die Straßen als 3D-Flächen; liefert dem Spiel `heightAt(x, z)` (Höhe der Oberfläche) und `kindAt(x, z)` (Belag) |
 
 Ein neues Fahrzeug ist ein weiteres Modul mit derselben Schnittstelle, eingetragen in `VEHICLES` in `fahren.js`.
+
+## Straßen
+
+Gebaut wie Straßen in Baden-Württemberg gebaut werden (RASt 06, Regelquerschnitte der Kommunen, StVO), vermessen auf dem DOP20:
+
+- `tools/streets.py` misst entlang jeder Straße alle 1 m ein Querprofil im Luftbild (0,2 m Auflösung): Breite der Asphaltfahrbahn, Rinne, Seitenstreifen, Helligkeit. Schatten und Markierungen werden überbrückt, nur sichere Kanten zählen, dann wird entlang der Straße geglättet. Außerhalb des Luftbilds gelten Regelmaße je Straßenklasse.
+- Daraus entstehen Flächen: Fahrbahn mit ausgerundeten Einmündungen, Pflasterrinne, Bord, Gehweg oder Pflasterstreifen, Fuß- und Radwege, Feldwege aus Schotter. Hochbord 12 cm an Gehwegen, an Einfahrten abgesenkt auf 3 cm; im Neubaugebiet (Mischverkehrsfläche) liegen Rinne und Streifen höhengleich.
+- Ausstattung: Schachtdeckel (im Neubaugebiet paarweise, Schmutz- und Regenwasserkanal), Straßenabläufe in der Rinne, Straßenlaternen, Straßennamensschilder (Zeichen 437), Zone 30 (274.1), Vorfahrt achten (205) mit Wartelinie, Sackgasse (357), Leitpfosten außerorts.
+- Markierungen nur, wo sie hingehören: Leitlinien auf den Hauptstraßen (innerorts 3 m Strich, 6 m Lücke, außerorts 6/12), Randlinien außerorts. In Tempo-30-Zonen gibt es keine Leitlinien, es gilt rechts vor links.
+- Im Browser (`strassen.js`) werden die Flächen trianguliert, aufs Gelände gelegt und bekommen prozedurale Beläge: Asphalt mit Körnung, Flickstellen und vergossenen Rissen, Betonpflaster 20/10 im Läuferverband, Rinnensteine, Bordsteine mit Fugen. Unter den Straßen blendet eine Maske das Gelände aus.
 
 ## Was drin ist
 
@@ -41,6 +53,7 @@ Ein neues Fahrzeug ist ein weiteres Modul mit derselben Schnittstelle, eingetrag
 | Boden- und Dachtexturen, Dachfarben, Bäume | LGL-BW DOP20 vom 25.06.2025, Kachel 537/5316 | `tools/dop_ortho.py` |
 | Gelände | LGL-BW DGM1 (1-m-Raster, Befliegung 01/2020), Kacheln 535/5316, 535/5318, 537/5316, 537/5318; außerhalb Terrain Tiles (AWS, u. a. SRTM), angeglichen | `tools/dgm_import.py`, `tools/build_data.py` |
 | Baumhöhen, Aussortieren falscher Bäume | LGL-BW DOM1 minus DGM1, gleiche Kacheln | `tools/dgm_import.py`, `tools/build_data.py` |
+| Straßenquerschnitte, Borde, Rinnen, Ausstattung | LGL-BW DOP20 (vermessen), Overture/OSM-Straßenachsen, Regelquerschnitte | `tools/streets.py` |
 | Fassadenfarben, Dächer neuer Häuser | eigene Drohnenfotos | `tools/photo_overrides.py` |
 | Unser Haus (mit Garage) | eigene Drohnenfotos, Maße aus LoD2 | von Hand in `index.html` |
 
@@ -58,6 +71,7 @@ python3 dop_ortho.py <Ordner mit den entpackten dop20rgb_32_*.tif> lod2.json
 python3 dgm_import.py dgm1.npz dgm1_32_*_bw.zip
 python3 dgm_import.py dom1.npz dom1_32_*_bw.zip
 python3 build_data.py
+python3 streets.py <Ordner mit den entpackten dop20rgb_32_*.tif>
 cp data.json ortho_near.jpg ortho_far.jpg ../wohngebiet-3d/
 ```
 
@@ -82,4 +96,5 @@ Benötigt werden Python 3 mit numpy, scipy, shapely 2, pyproj, lxml, Pillow, req
   3. Dort die Häuser aus LoD2 und das handgebaute Haus ausblenden.
 - Solaranlage auf der Ostseite unseres Dachs? Im Luftbild 2025 sind dunkle Module zu sehen, noch nicht bestätigt.
 - Weitere LGL-Daten: DOP20 für Kachel 535/5316 (Luftbild auch im Westen).
-- Fahrspiel, nächste Stufen: Auto als zweiter Modus, Bordsteine und schärfere Straßen, Spielziele (z. B. Strecken, Sammelpunkte).
+- Fahrspiel, nächste Stufen: Auto als zweiter Modus, Spielziele (z. B. Strecken, Sammelpunkte), Grinds an Bordsteinen.
+- Straßen: Für Straßen außerhalb des Luftbilds (Westen) fehlen gemessene Breiten; mit DOP20 535/5316 würden auch sie vermessen.

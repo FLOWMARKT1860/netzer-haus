@@ -7,7 +7,7 @@
    env (from fahren.js): ground(x, z), friction(x, z) (rolling resistance in m/s²; from 0.6 on it is a meadow, which brakes
    the more the faster you are), soft(x, z) (extra drag in bushes),
    collide(x, z, r) -> { x, z, nx, nz } or null.
-   emit(type, data): 'pop', 'land' ({ air, names, pts }), 'bail' (reason), 'up' (back on the board). */
+   emit(type, data): 'pop', 'land' ({ air, names, pts }), 'bail' (reason), 'up' (back on the board), 'curb' (stopped by a step). */
 import * as THREE from 'three';
 
 const V3 = THREE.Vector3;
@@ -18,6 +18,8 @@ const PUSH = 2.4;       // m/s² from pushing at standstill, less the faster you
 const PUSH_MAX = 7;     // m/s where pushing stops helping (25 km/h); downhill it gets faster
 const V_MAX = 16;
 const CRASH = 4.2;      // m/s into a wall and you fall
+const STEP_UP = 0.06;   // a step higher than this stops the wheels (a 12 cm curb does, a lowered 3 cm one does not)
+const CURB_CRASH = 3.2; // m/s into such a step and you fall
 export const TRICKS = {
   kickflip: { name: 'Kickflip', pts: 150, dur: 0.42 },
   heelflip: { name: 'Heelflip', pts: 150, dur: 0.42 },
@@ -134,7 +136,8 @@ export function createSkateboard() {
     if (s.bail > 0) {   // fallen: the board slides out, then the rider gets up again
       s.bail -= dt;
       s.v = damp(s.v, 0, 2.5, dt);
-      s.x += Math.sin(s.h) * s.v * dt; s.z -= Math.cos(s.h) * s.v * dt;
+      const bx = s.x + Math.sin(s.h) * s.v * dt, bz = s.z - Math.cos(s.h) * s.v * dt;
+      if (env.ground(bx, bz) - s.y > STEP_UP) s.v = 0; else { s.x = bx; s.z = bz; }   // not up a curb
       const hit = env.collide(s.x, s.z, 0.3); if (hit) { s.x = hit.x; s.z = hit.z; s.v = 0; }
       s.y = env.ground(s.x, s.z);
       if (s.bail <= 0) { s.v = 0; s.vy = s.vyG = 0; rider.rotation.set(0, 0, 0); rider.position.set(0, 0, 0); emit('up'); }
@@ -162,7 +165,20 @@ export function createSkateboard() {
       const sp = Math.abs(s.v), rate = (0.8 + Math.min(sp, 2) * 0.6) / (1 + sp / 8);
       s.h += inp.x * rate * dt * (s.v < -0.05 ? -1 : 1);
       fx = Math.sin(s.h); fz = -Math.cos(s.h);
-      s.x += fx * s.v * dt; s.z += fz * s.v * dt;
+      const nx = s.x + fx * s.v * dt, nz = s.z + fz * s.v * dt;
+      if (env.ground(nx, nz) - s.y > STEP_UP) {   // a curb or another step up: the wheels hit it
+        const e = 0.2, gx = env.ground(nx + e, nz) - env.ground(nx - e, nz), gz = env.ground(nx, nz + e) - env.ground(nx, nz - e);
+        let ux = -gx, uz = -gz; const l = Math.hypot(ux, uz);   // pointing down the step, back to where you come from
+        if (l > 1e-4) { ux /= l; uz /= l; } else { ux = -fx; uz = -fz; }
+        const vx = fx * s.v, vz = fz * s.v, vn = vx * ux + vz * uz;
+        if (vn < -CURB_CRASH) { bail('curb'); return; }
+        if (vn < 0) {   // slide along it
+          const tx = vx - ux * vn * 1.1, tz = vz - uz * vn * 1.1, sp = Math.hypot(tx, tz) * 0.9;
+          if (sp > 0.2) { const yaw = Math.atan2(tx, -tz); s.h = s.v >= 0 ? yaw : yaw + Math.PI; }
+          s.v = Math.sign(s.v) * sp;
+          if (-vn > 0.8) emit('curb');
+        }
+      } else { s.x = nx; s.z = nz; }
       if (s.pushing) s.pushPh = (s.pushPh + dt * 1.5) % 1; else s.pushPh = s.pushPh > 0.55 && s.pushPh < 0.98 ? Math.min(0.999, s.pushPh + dt * 2) : 0;
     } else {
       s.x += s.vx * dt; s.z += s.vz * dt;
