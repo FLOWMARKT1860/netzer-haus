@@ -12,6 +12,26 @@ python3 -m http.server 8000
 # dann http://localhost:8000/ öffnen
 ```
 
+## Fahrmodus (Skateboard)
+
+Der Knopf „Losfahren mit dem Skateboard“ im Panel lädt `fahren.js` nach und stellt dich auf die Straße vor eurem Haus. Arcade-Steuerung:
+
+- Handy: linker Daumen ist ein Stick (vorn anschubsen, hinten bremsen, links/rechts lenken). Rechts tippen springt (Ollie). Der Trick-Knopf macht einen Kickflip, mit Stick links einen Heelflip, mit Stick hinten einen Shove-it.
+- Computer: Pfeiltasten oder WASD, Leertaste springt, F macht einen Trick, R stellt neu auf, Esc beendet. Ein Gamepad geht auch.
+- In der Luft lenken dreht dich: 180 und 360 geben Extrapunkte. Wer rückwärts landet, dreht automatisch zurück (Revert).
+- Straßen, Wege und Einfahrten rollen gut, Wiesen und Felder bremsen. Erkannt wird das aus den Straßen der Karte und aus der Farbe des Luftbilds.
+- Wände, Baumstämme, Laternen und Carport-Pfosten sind Hindernisse. Wer zu schnell dagegen fährt, stürzt.
+
+Aufbau, damit später ein Auto dazukommen kann:
+
+| Datei | Inhalt |
+| --- | --- |
+| `fahren.js` | Was alle Fahrzeuge teilen: Steuerung (Touch, Tastatur, Gamepad), Kollisionen, Untergrund, Verfolgerkamera, Punkte, Töne |
+| `skateboard.js` | Fahrer und Brett, Arcade-Physik, Tricks. Die Schnittstelle eines Fahrzeugs steht oben in der Datei |
+| `index.html` | sammelt beim Bauen der Szene Wände, Stämme, Büsche und Pfosten und reicht sie als `world` an `fahren.js` |
+
+Ein neues Fahrzeug ist ein weiteres Modul mit derselben Schnittstelle, eingetragen in `VEHICLES` in `fahren.js`.
+
 ## Was drin ist
 
 | Teil | Quelle | Werkzeug |
@@ -62,4 +82,4 @@ Benötigt werden Python 3 mit numpy, scipy, shapely 2, pyproj, lxml, Pillow, req
   3. Dort die Häuser aus LoD2 und das handgebaute Haus ausblenden.
 - Solaranlage auf der Ostseite unseres Dachs? Im Luftbild 2025 sind dunkle Module zu sehen, noch nicht bestätigt.
 - Weitere LGL-Daten: DOP20 für Kachel 535/5316 (Luftbild auch im Westen).
-- Fahrspiel (Skateboard oder Auto): Physik, Steuerung, ebene Straßen mit Bordsteinen.
+- Fahrspiel, nächste Stufen: Auto als zweiter Modus, Bordsteine und schärfere Straßen, Spielziele (z. B. Strecken, Sammelpunkte).
