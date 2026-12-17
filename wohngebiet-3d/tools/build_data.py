@@ -154,7 +154,9 @@ bpolys = []
 HOME_PTS = [Point(-25.0, 11.95), Point(-26.15, 20.15)]
 lod2 = json.load(open("lod2.json")) if os.path.exists("lod2.json") else []
 roof_colors = json.load(open("roof_colors.json")) if os.path.exists("roof_colors.json") else {}
-roof_tex = json.load(open("roof_tex.json"))["zones"] if os.path.exists("roof_tex.json") else []
+# orthophoto textures (dop_ortho.py): zones of the ground / roof textures and the box the photos cover
+ortho = json.load(open("ortho.json")) if os.path.exists("ortho.json") else None
+roof_tex = ortho["zones"] if ortho else []
 GARAGE_SHED = {2463, 2464, 2465, 2723, 1313, 2523, 2513}
 lod2_fp = []
 for L in lod2:
@@ -349,12 +351,18 @@ garden_zone = garden_zone.difference(shapely.unary_union(paved)) if paved else g
 shapely.prepare(garden_zone)
 
 trees = []   # x, y(ground), z, scale*100, type (0 broadleaf, 1 conifer, 2 bush, 3 fruit tree)
+tree_cols = {}   # index -> crown colour from the orthophoto (RGB565)
 def in_new_quarter(x, z):
     """the new quarter (built from about 2015 on), same box as inNewQuarter() in index.html"""
     return -130 < x < 210 and -80 < z < 130 or -130 < x < 60 and -160 < z <= -80
 
+# where the orthophoto lies on the ground, the trees found on it replace the trees placed by rule
+def on_photo(x, y):
+    return ortho is not None and ortho["cover"][0] + 15 < x < ortho["cover"][2] - 15 and ortho["cover"][1] + 15 < -y < ortho["cover"][3] - 15
+
 def add_tree(x, y, s, t):
     if abs(x) > H - 2 or abs(y) > H - 2: return
+    if on_photo(x, y): return
     if t != 2 and in_new_quarter(x, -y): s *= 0.5      # the photos show only young trees there
     trees.append((x, ground(x, y), -y, s, t))
 
@@ -400,6 +408,14 @@ for g, p in load("infrastructure"):
         d = 0.0
         while d < g.length:
             pt = g.interpolate(d); add_tree(pt.x, pt.y, rng.uniform(0.45, 0.6), 2); d += 1.6
+if ortho and os.path.exists("trees_dop.json"):
+    n0 = len(trees)
+    for x, z, r, col in json.load(open("trees_dop.json")):
+        if not on_photo(x, -z): continue
+        if r < 1.0: trees.append((x, ground(x, -z), z, r / 1.5, 2))       # bush, crown radius 1.5 * scale
+        else: trees.append((x, ground(x, -z), z, r / 2.7, 0))             # tree, crown radius 2.7 * scale
+        tree_cols[len(trees) - 1] = col
+    print("trees from the orthophoto", len(trees) - n0)
 print("trees", len(trees))
 
 lamps = []
@@ -416,8 +432,9 @@ data = {
     "buildings": buildings,
     "roads": roads, "areas": areas, "waterPolys": water_polys, "waterLines": water_lines,
     "trees": b64_i16(np.round(np.array(trees) * np.array([10, 10, 10, 100, 1])).reshape(-1)) if trees else "",
+    "treeCols": base64.b64encode(np.array([tree_cols.get(i, 0) for i in range(len(trees))], dtype="<u2").tobytes()).decode() if tree_cols else "",
     "lamps": lamps, "labels": labels,
-    **({"roofTex": roof_tex} if roof_tex else {}),
+    **({"ortho": ortho} if ortho else {}),
 }
 # corrections read off the drone photos (roof shape, ridge, colours, solar panels)
 import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
