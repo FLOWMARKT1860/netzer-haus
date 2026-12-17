@@ -100,7 +100,9 @@ def _roof_quad(pts, ridge):
 
 
 def apply(buildings, overrides=OVERRIDES, verbose=False):
-    polys = [Polygon(list(zip(b['p'][0::2], b['p'][1::2]))) for b in buildings]
+    # LoD2 buildings (field 'f') carry their footprint as '_fp' in x / north while the data is being built
+    polys = [Polygon([(x, -y) for x, y in b['_fp'].exterior.coords]) if '_fp' in b else Polygon(list(zip(b['p'][0::2], b['p'][1::2])))
+             if 'p' in b else Polygon() for b in buildings]
     done = 0
     for o in overrides:
         at = o.get('at')
@@ -113,6 +115,15 @@ def apply(buildings, overrides=OVERRIDES, verbose=False):
         if not hit:
             print('override: no building at', o['at'], o.get('id')); continue
         i = hit[0]; b = buildings[i]
+        if 'f' in b:
+            # the LoD2 model already has the measured roof; keep only what the aerial view cannot show,
+            # and roof colour / panels where no orthophoto texture covers the roof
+            for k in ('wc', 'w2') + (() if b.get('t') else ('rc', 'pv')):
+                if k in o:
+                    b[k] = o[k]
+            b['o'] = 1
+            done += 1
+            continue
         if 'eave' in o:
             b['e'] = round(b['b'] + 0.4 + o['eave'], 1)
         r = o.get('r', b['r'])

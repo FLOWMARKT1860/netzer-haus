@@ -149,6 +149,60 @@ def hsh(s, n):
 
 buildings = []
 bpolys = []
+# --- LoD2 models of the LGL-BW (real roof shapes and heights), from lod2_import.py, where available ---
+# your house and garage stay out: index.html models them by hand (same points as HOME_PTS there, x / north)
+HOME_PTS = [Point(-25.0, 11.95), Point(-26.15, 20.15)]
+lod2 = json.load(open("lod2.json")) if os.path.exists("lod2.json") else []
+roof_colors = json.load(open("roof_colors.json")) if os.path.exists("roof_colors.json") else {}
+roof_tex = json.load(open("roof_tex.json"))["zones"] if os.path.exists("roof_tex.json") else []
+GARAGE_SHED = {2463, 2464, 2465, 2723, 1313, 2523, 2513}
+lod2_fp = []
+for L in lod2:
+    fp = Polygon(L["fp"])
+    if not fp.is_valid: fp = fp.buffer(0)
+    if fp.is_empty or not SQUARE.contains(fp.centroid): continue
+    if any(fp.buffer(0.3).contains(h) for h in HOME_PTS): continue
+    fcls, _, fcode = (L["func"] or "").partition("_")
+    code = int(fcode) if fcode.isdigit() else 0
+    if fcls == "53001": continue                       # bridges and the like
+    a = fp.area
+    kind = 0
+    if fcls == "51009": kind = 4                       # roof on posts (carport, canopy)
+    elif code in GARAGE_SHED or (a < 30 and not 1000 <= code < 2000): kind = 3
+    elif 2720 <= code <= 2729: kind = 2
+    elif code >= 2000 or fcls in ("51002", "51003"): kind = 1
+    zb = min(ground(x, y) for x, y in fp.exterior.coords) - 0.4
+    roofs = []
+    for r in L["roofs"]:
+        q = []
+        for x, y, h in r:
+            v = [r1(x), r1(-y), r1(max(0.0, h - L["g"]))]
+            if not q or q[-3:] != v: q += v
+        if len(q) >= 6 and q[-3:] == q[:3]: q = q[:-3]
+        if len(q) >= 9: roofs.append(q)
+    if not roofs: continue
+    tex = 0
+    if L["id"] in roof_colors:
+        for zi, Z in enumerate(roof_tex):
+            if all(Z["x0"] <= q[i] <= Z["x0"] + Z["size"] and Z["z0"] <= q[i + 1] <= Z["z0"] + Z["size"] for q in roofs for i in range(0, len(q), 3)):
+                tex = zi + 1; break
+    b = {"f": roofs, "b": r1(zb), "k": kind, "c": hsh(L["id"], 1000), "r": 0 if L["rt"] == "1000" else 1, "_fp": fp}
+    if tex: b["t"] = tex
+    elif L["id"] in roof_colors: b["rc"] = roof_colors[L["id"]]
+    buildings.append(b)
+    lod2_fp.append(fp)
+    bpolys.append((fp, a, kind >= 3))
+print("LoD2 buildings", len(buildings))
+lod2_tree = STRtree(lod2_fp)
+
+def covered_by_lod2(g):
+    """an Overture footprint that a LoD2 building already stands on"""
+    for j in lod2_tree.query(g):
+        inter = g.intersection(lod2_fp[j]).area
+        if inter > 0.3 * g.area or inter > 0.3 * lod2_fp[j].area:
+            return j
+    return None
+
 for g, p in load("buildings"):
     if p.get("is_underground"): continue
     if g.geom_type == "MultiPolygon":
@@ -156,6 +210,11 @@ for g, p in load("buildings"):
     if not SQUARE.contains(g.centroid): continue
     g = g.simplify(0.15)
     if g.is_empty or g.area < 6: continue
+    j = covered_by_lod2(g) if lod2_fp and not any(g.contains(h) for h in HOME_PTS) else None
+    if j is not None:
+        if p.get("names") and p["names"].get("primary"):
+            buildings[j]["n"] = p["names"]["primary"]
+        continue
     ring = list(g.exterior.coords)[:-1]
     if Polygon(ring).exterior.is_ccw is False:
         ring = ring[::-1]           # counter-clockwise seen from above (x east, y north)
@@ -358,10 +417,12 @@ data = {
     "roads": roads, "areas": areas, "waterPolys": water_polys, "waterLines": water_lines,
     "trees": b64_i16(np.round(np.array(trees) * np.array([10, 10, 10, 100, 1])).reshape(-1)) if trees else "",
     "lamps": lamps, "labels": labels,
+    **({"roofTex": roof_tex} if roof_tex else {}),
 }
 # corrections read off the drone photos (roof shape, ridge, colours, solar panels)
 import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from photo_overrides import apply as apply_photo_overrides
 apply_photo_overrides(buildings)
+for b in buildings: b.pop("_fp", None)
 json.dump(data, open("data.json", "w"), separators=(",", ":"), ensure_ascii=False)
 print("data.json", os.path.getsize("data.json") // 1024, "KB")

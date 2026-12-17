@@ -85,8 +85,8 @@ details a{color:inherit}
     <label class="chk"><input type="checkbox" id="trees" checked> Bäume zeigen</label>
     <details>
       <summary>Datenquellen und Hinweise</summary>
-      <p>Gebäude, Straßen, Gewässer und Flächen: <a href="https://overturemaps.org">Overture Maps Foundation</a>, enthält Daten von © OpenStreetMap-Mitwirkenden (ODbL). Gelände: Terrain Tiles (AWS Open Data, u.&nbsp;a. SRTM).</p>
-      <p>Euer Haus ist nach euren Drohnenfotos nachgebaut. Rund 50 weitere Häuser, die auf den Fotos gut zu sehen sind, haben Dachform, Firstrichtung, Dach- und Fassadenfarbe und Solaranlagen wie auf den Fotos. Bei den übrigen Gebäuden sind die Höhen teils gemessen, teils geschätzt, die Dachformen angenommen und Farben und Solaranlagen nach Regeln verteilt. Bäume sind nach Regeln gesetzt und stehen nicht an ihren echten Plätzen. Umgebung und Windräder außerhalb des Kartenausschnitts sind schematisch.</p>
+      <p>Gebäude: 3D-Gebäudemodelle LoD2 und Digitale Orthophotos DOP20 (Befliegung 25.&nbsp;6.&nbsp;2025), © <a href="https://www.lgl-bw.de">LGL-BW</a>, <a href="https://www.govdata.de/dl-de/by-2-0">Datenlizenz Deutschland – Namensnennung 2.0</a>; die Dachtexturen sind aus den Orthophotos bearbeitet. Neuere Gebäude, Straßen, Gewässer und Flächen: <a href="https://overturemaps.org">Overture Maps Foundation</a>, enthält Daten von © OpenStreetMap-Mitwirkenden (ODbL). Gelände: Terrain Tiles (AWS Open Data, u.&nbsp;a. SRTM).</p>
+      <p>Grundrisse, Dachformen und Höhen der Gebäude sind amtlich vermessen (LoD2). Im östlichen Teil des Modells, rund um euer Viertel, tragen die Dächer das Luftbild vom Juni 2025, mit echten Farben, Solaranlagen und Dachfenstern. Euer Haus ist nach euren Drohnenfotos nachgebaut, die Fassadenfarben von rund 50 Häusern stammen ebenfalls von den Fotos. Häuser, die im LoD2 noch fehlen, sind aus der Karte ergänzt, mit Dachformen und Farben von den Fotos oder angenommen. Fassaden sonst, Fenster, Bäume und die Solaranlagen im Westen sind nach Regeln gesetzt. Umgebung und Windräder außerhalb des Kartenausschnitts sind schematisch.</p>
     </details>
   </div>
 </section>
@@ -100,7 +100,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 
 const $ = s => document.querySelector(s);
 const V3 = THREE.Vector3;
-const EXPECT = 707933;
+const EXPECT = 921509;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const touch = matchMedia('(pointer: coarse)').matches;
 if (touch) $('#hint').textContent = 'Ein Finger verschiebt · zwei Finger drehen und zoomen';
@@ -310,7 +310,7 @@ const UP = new V3(0, 1, 0), WU = 12.8, WV = 5.8; // window texture: 4 windows x 
 /* your house and its garage, found by points inside their footprints (modelled separately below) */
 const HOME_PTS = { main: [-25.0, -11.95], garage: [-26.15, -20.15] };
 function inPoly(p, x, z) { let c = false; for (let i = 0, j = p.length / 2 - 1; i < p.length / 2; j = i++) { const xi = p[2 * i], zi = p[2 * i + 1], xj = p[2 * j], zj = p[2 * j + 1]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; }
-const homeB = data.buildings.find(b => inPoly(b.p, ...HOME_PTS.main)), garB = data.buildings.find(b => inPoly(b.p, ...HOME_PTS.garage));
+const homeB = data.buildings.find(b => b.p && inPoly(b.p, ...HOME_PTS.main)), garB = data.buildings.find(b => b.p && inPoly(b.p, ...HOME_PTS.garage));
 /* solar panels: one array on the sunniest long roof face, on about half of the pitched roofs, as in the photos */
 const PVb = { P: [], N: [], C: [], U: [] }, WHITE = new THREE.Color('#ffffff');
 function pvOn(A, B, C, D) { // A-B eave, D above A, C above B
@@ -326,9 +326,93 @@ function pvOn(A, B, C, D) { // A-B eave, D above A, C above B
 const faceNormal = f => { const n = new V3().crossVectors(f[1].clone().sub(f[0]), f[3].clone().sub(f[0])); if (n.y < 0) n.negate(); n.y = 0; return n.normalize(); };
 const faceSouth = f => faceNormal(f).z;
 const PV_DIRS = { n: new V3(0, 0, -1), s: new V3(0, 0, 1), e: new V3(1, 0, 0), w: new V3(-1, 0, 0) };
+/* LoD2 buildings (LGL-BW): measured roof faces; the walls stand under every roof edge that no other face shares */
+const ZONES = data.roofTex || [], RT = ZONES.map(() => ({ P: [], N: [], C: [], U: [] }));
+function inPoly2(P, u, v) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [ui, vi] = P[i], [uj, vj] = P[j]; if ((vi > v) !== (vj > v) && u < (uj - ui) * (v - vi) / (vj - vi) + ui) c = !c; } return c; }
+function pvPoly(V, nrm) { // a field of panels inside a roof face: V its corners, nrm its upward normal
+  const e = new V3().crossVectors(UP, nrm); if (e.lengthSq() < 1e-4) return false; e.normalize();
+  const sl = new V3().crossVectors(nrm, e).normalize(); if (sl.y < 0) sl.negate();
+  const o = V[0], P2 = V.map(v => { const d = v.clone().sub(o); return [d.dot(e), d.dot(sl)]; });
+  let a = Math.min(...P2.map(q => q[0])) + 0.6, b2 = Math.max(...P2.map(q => q[0])) - 0.6, c = Math.min(...P2.map(q => q[1])) + 0.5, d = Math.max(...P2.map(q => q[1])) - 0.7;
+  for (let k = 0; k < 8 && ![[a, c], [b2, c], [b2, d], [a, d]].every(([u, v]) => inPoly2(P2, u, v)); k++) {
+    const mu = (a + b2) / 2, mv = (c + d) / 2; a = mu + (a - mu) * 0.85; b2 = mu + (b2 - mu) * 0.85; c = mv + (c - mv) * 0.85; d = mv + (d - mv) * 0.85;
+  }
+  if (b2 - a < 2.2 || d - c < 1.5 || ![[a, c], [b2, c], [b2, d], [a, d]].every(([u, v]) => inPoly2(P2, u, v))) return false;
+  const pt = (u, v) => o.clone().addScaledVector(e, u).addScaledVector(sl, v).addScaledVector(nrm, 0.12);
+  const w = b2 - a, hg = d - c, A = pt(a, c), B = pt(b2, c), C = pt(b2, d), D = pt(a, d);
+  tri(PVb, A, B, C, WHITE, [[0, 0], [w / 1.05, 0], [w / 1.05, hg / 1.75]], nrm); tri(PVb, A, C, D, WHITE, [[0, 0], [w / 1.05, hg / 1.75], [0, hg / 1.75]], nrm);
+  return true;
+}
+function clipY(poly, s, below) { // poly: [[u, y], ...] convex, keep the part below / above y = s
+  const out = [], inside = q => below ? q[1] <= s : q[1] >= s;
+  for (let i = 0; i < poly.length; i++) {
+    const A = poly[i], B = poly[(i + 1) % poly.length];
+    if (inside(A)) out.push(A);
+    if (inside(A) !== inside(B)) { const t = (s - A[1]) / (B[1] - A[1]); out.push([A[0] + (B[0] - A[0]) * t, s]); }
+  }
+  return out;
+}
+function lod2Building(b) {
+  const g0 = b.b + 0.4, plain = b.k >= 2;
+  let cx = 0, cz = 0, cn = 0, top = 0;
+  for (const f of b.f) for (let i = 0; i < f.length; i += 3) { cx += f[i]; cz += f[i + 1]; cn++; top = Math.max(top, f[i + 2]); }
+  cx /= cn; cz /= cn;
+  const nq = inNewQuarter(cx, cz), wc = wallCol(b, nq), wTop = b.w2 ? hex(b.w2) : wc;
+  const Z = b.t ? ZONES[b.t - 1] : null, T = Z ? RT[b.t - 1] : RF, rc = Z ? WHITE : roofCol(b, nq);
+  const uvOf = Z ? v => [(v.x - Z.x0) / Z.size, 1 - (v.z - Z.z0) / Z.size] : null;
+  const edges = new Map(), faces = [];
+  for (const f of b.f) {
+    const n = f.length / 3, V = [];
+    for (let i = 0; i < n; i++) V.push(new V3(f[3 * i], g0 + f[3 * i + 2], f[3 * i + 1]));
+    let A2 = 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; A2 += V[i].x * V[j].z - V[j].x * V[i].z; }
+    for (const [a, c, e] of THREE.ShapeUtils.triangulateShape(V.map(v => new THREE.Vector2(v.x, v.z)), []))
+      tri(T, V[a], V[c], V[e], rc, uvOf ? [uvOf(V[a]), uvOf(V[c]), uvOf(V[e])] : null, UP);
+    const nrm = new V3(); for (let i = 0; i < n; i++) { const p = V[i], q = V[(i + 1) % n]; nrm.x += (p.y - q.y) * (p.z + q.z); nrm.y += (p.z - q.z) * (p.x + q.x); nrm.z += (p.x - q.x) * (p.y + q.y); }
+    nrm.normalize(); if (nrm.y < 0) nrm.negate();
+    faces.push({ V, nrm, area: Math.abs(A2) / 2 });
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ka = f[3 * i] + ',' + f[3 * i + 1] + ',' + f[3 * i + 2], kb = f[3 * j] + ',' + f[3 * j + 1] + ',' + f[3 * j + 2];
+      const key = ka < kb ? ka + '|' + kb : kb + '|' + ka, ed = edges.get(key);
+      if (ed) ed.n++; else edges.set(key, { n: 1, a: V[i], b: V[j], ccw: A2 > 0 });
+    }
+  }
+  // walls (or, under a carport roof, a fascia and posts)
+  let u0 = (b.c % 7) * 1.1;
+  const posts = new Map();
+  for (const ed of edges.values()) {
+    if (ed.n > 1) continue;
+    const { a, b: c } = ed, dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+    const out = ed.ccw ? new V3(dz, 0, -dx) : new V3(-dz, 0, dx);
+    const P = (u, y) => new V3(a.x + dx * u / len, y, a.z + dz * u / len);
+    const quad = b.k === 4 ? [[0, a.y - 0.3], [len, c.y - 0.3], [len, c.y], [0, a.y]] : [[0, b.b], [len, b.b], [len, c.y], [0, a.y]];
+    const split = b.w2 && b.k !== 4 ? g0 + 2.9 : Infinity;
+    for (const [pg, col] of split < Math.max(a.y, c.y) ? [[clipY(quad, split, true), wc], [clipY(quad, split, false), wTop]] : [[quad, wc]]) {
+      if (pg.length < 3) continue;
+      const vs = pg.map(([u, y]) => P(u, y)), uvs = pg.map(([u, y]) => plain || b.k === 4 ? [0.02, 0.02] : [(u0 + u) / WU, (y - g0) / WV]);
+      for (let k = 1; k < vs.length - 1; k++) tri(W, vs[0], vs[k], vs[k + 1], col, [uvs[0], uvs[k], uvs[k + 1]], out);
+    }
+    if (b.k === 4) for (const v of [a, c]) posts.set(v.x.toFixed(1) + ',' + v.z.toFixed(1), v);
+    u0 += len;
+  }
+  for (const v of posts.values()) { // thin posts under the roof corners
+    const s = 0.08, y1 = v.y - 0.3, cs = [[-s, -s], [s, -s], [s, s], [-s, s]];
+    for (let i = 0; i < 4; i++) { const [x1, z1] = cs[i], [x2, z2] = cs[(i + 1) % 4], A = new V3(v.x + x1, b.b, v.z + z1), B = new V3(v.x + x2, b.b, v.z + z2);
+      tri(W, A, B, new V3(B.x, y1, B.z), wc, [[0.02, 0.02], [0.02, 0.02], [0.02, 0.02]], new V3(x1 + x2, 0, z1 + z2)); tri(W, A, new V3(B.x, y1, B.z), new V3(A.x, y1, A.z), wc, [[0.02, 0.02], [0.02, 0.02], [0.02, 0.02]], new V3(x1 + x2, 0, z1 + z2)); }
+  }
+  // solar panels where no orthophoto shows the real roof
+  if (!Z && b.k === 0) {
+    const pitched = faces.filter(f => f.nrm.y < 0.985 && f.area > 12);
+    const best = dir => pitched.reduce((m, f) => !m || f.nrm.dot(dir) * Math.sqrt(f.area) > m.nrm.dot(dir) * Math.sqrt(m.area) ? f : m, null);
+    if (b.pv) { if (b.pv !== '0') { const dirs = b.pv === 'b' ? [PV_DIRS.e, PV_DIRS.w] : [PV_DIRS[b.pv]]; for (const d of dirs) { const f = best(d); if (f && f.nrm.dot(d) > 0.1) pvPoly(f.V, f.nrm); } } }
+    else if (!b.o && (b.c * 37 + 11) % 100 < 48) { const f = best(PV_DIRS.s); if (f && f.nrm.z > 0.15) pvPoly(f.V, f.nrm); }
+  }
+  if (b.n) named.push([b.n, cx, g0 + top + 3, cz]);
+}
 const named = [];
 for (const b of data.buildings) {
   if (b === homeB || b === garB) continue;
+  if (b.f) { lod2Building(b); continue; }
   let p = b.p, n = p.length / 2, s = 0;
   for (let i = 0; i < n; i++) { const j = (i + 1) % n; s += p[2 * i] * -p[2 * j + 1] - p[2 * j] * -p[2 * i + 1]; }
   if (s < 0) { const q = []; for (let i = n - 1; i >= 0; i--) q.push(p[2 * i], p[2 * i + 1]); p = q; }
@@ -408,6 +492,14 @@ const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: winCanv
 const walls = new THREE.Mesh(geom(W), wallMat);
 const roofs = new THREE.Mesh(geom(RF), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 for (const m of [walls, roofs]) { m.castShadow = m.receiveShadow = true; scene.add(m); }
+/* roofs covered by the orthophoto (LGL-BW, 25 June 2025): the real roofs with their panels, skylights and colours */
+ZONES.forEach((Z, i) => {
+  if (!RT[i].P.length) return;
+  const tex = new THREE.TextureLoader().load(Z.file);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const m = new THREE.Mesh(geom(RT[i]), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
+  m.castShadow = m.receiveShadow = true; scene.add(m);
+});
 {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const x = c.getContext('2d'); x.fillStyle = '#9aa3b0'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#1e2a42'; x.fillRect(2, 2, 60, 60);
@@ -433,7 +525,7 @@ if (homeB) {
   const F = rectFrame(homeB.p), HT = { P: [], N: [], C: [] }, L = F.L, D = F.D;
   const white = new THREE.Color('#f4f4f1'), roofC = new THREE.Color('#3a3c3f'), dark = new THREE.Color('#44484d'), glass = new THREE.Color('#2c3136'), gdoor = new THREE.Color('#d5d6d3'), pave = new THREE.Color('#d6d7d3');
   const quad = (A, B, C, Dd, col, o) => { tri(HT, A, B, C, col, null, o); tri(HT, A, C, Dd, col, null, o); };
-  const g = groundAt(F.o.x, F.o.y), yb = homeB.b, E = g + 6.3;
+  const g = groundAt(F.o.x, F.o.y), yb = homeB.b, E = g + 6.55;   // eave and ridge as in the LoD2 model (6.9 m, 9.8 m)
   const nu = F.a.y < 0 ? 1 : -1, U = x => -nu * x;   // x as in photo 5: left (north) negative, right (south) positive
   const box = (Fr, y0, y1, col) => { const k4 = [[-Fr.L / 2, -Fr.D / 2], [Fr.L / 2, -Fr.D / 2], [Fr.L / 2, Fr.D / 2], [-Fr.L / 2, Fr.D / 2]];
     for (let i = 0; i < 4; i++) { const [u1, w1] = k4[i], [u2, w2] = k4[(i + 1) % 4]; quad(Fr.P(u1, w1, y0), Fr.P(u2, w2, y0), Fr.P(u2, w2, y1), Fr.P(u1, w1, y1), col, Fr.dir((u1 + u2) / 2, (w1 + w2) / 2)); } };
