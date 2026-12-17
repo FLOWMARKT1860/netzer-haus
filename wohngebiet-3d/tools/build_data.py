@@ -2,7 +2,7 @@
 import json, math, os, base64, random, hashlib
 import numpy as np
 import requests
-from PIL import Image
+from PIL import Image, ImageDraw
 import shapely
 from shapely.geometry import shape, Point, LineString, Polygon, box, mapping
 from shapely.strtree import STRtree
@@ -88,17 +88,82 @@ def far_sampler():
     return f
 elev_far = far_sampler()
 
-STEP_IN, STEP_OUT = 10.0, 50.0
+STEP_IN, STEP_OUT = 5.0, 50.0
 n_in = int(2 * H / STEP_IN) + 1
 n_out = int(2 * OUT / STEP_OUT) + 1
-base_elev = elev(0, 0)
-inner = np.zeros((n_in, n_in)); outer = np.zeros((n_out, n_out))
-for r in range(n_in):           # row 0 = north
-    for c in range(n_in):
-        inner[r, c] = elev(-H + c * STEP_IN, H - r * STEP_IN)
-for r in range(n_out):
-    for c in range(n_out):
-        outer[r, c] = elev(-OUT + c * STEP_OUT, OUT - r * STEP_OUT)
+n_far = int(2 * FAR / STEP_FAR) + 1
+
+# ---- DGM1 of the LGL-BW (bare earth, 1 m grid; dgm_import.py) replaces SRTM wherever it lies ----
+# Outside it SRTM is shifted by a smooth field of the differences (other height datum, canopy and
+# roofs in SRTM), and a band of BLEND metres at the DGM edge fades from one to the other.
+from pyproj import Transformer
+from scipy import ndimage
+TO_UTM = Transformer.from_crs("EPSG:4326", "EPSG:25832", always_xy=True)
+BLEND = 150.0
+dgm = np.load("dgm1.npz") if os.path.exists("dgm1.npz") else None
+
+def utm(X, Y):
+    return TO_UTM.transform(LON0 + np.asarray(X) / KX, LAT0 + np.asarray(Y) / KY)
+
+if dgm is not None:
+    D1 = dgm["h"].astype(np.float32); DE0 = float(dgm["e0"]); DN1 = float(dgm["n1"])
+    valid = ~np.isnan(D1)
+    if not valid.all():      # fill gaps with the nearest height, the blend keeps them out of sight
+        _, (ri, ci) = ndimage.distance_transform_edt(~valid, return_indices=True); D1 = D1[ri, ci]
+    nr, nc = D1.shape[0] // 10, D1.shape[1] // 10
+    D10 = D1[:nr * 10, :nc * 10].reshape(nr, 10, nc, 10).mean(axis=(1, 3))         # 10 m cells
+    V10 = np.pad(valid[:nr * 10, :nc * 10].reshape(nr, 10, nc, 10).all(axis=(1, 3)), 1)
+    IN10 = ndimage.distance_transform_edt(V10)[1:-1, 1:-1] * 10.0 - 5.0               # metres inside
+    DGM_LEVELS = {"in": (ndimage.gaussian_filter(D1, 2.0, mode="nearest"), 1.0),       # for the 5 m grid
+                  "out": (ndimage.gaussian_filter(D10, 1.5, mode="nearest"), 10.0),    # 50 m grid
+                  "far": (ndimage.gaussian_filter(D10, 6.0, mode="nearest"), 10.0)}    # 200 m grid
+    def cell_rc(E, N, cell):
+        return (DN1 - N) / cell - 0.5, (E - DE0) / cell - 0.5
+    def dgm_at(E, N, level):
+        a, cell = DGM_LEVELS[level]
+        return ndimage.map_coordinates(a, cell_rc(E, N, cell), order=1, mode="nearest")
+    def inside(E, N):
+        r, c = cell_rc(E, N, 10.0)
+        v = ndimage.map_coordinates(IN10, [r, c], order=1, mode="nearest")
+        return np.where((r < 0) | (c < 0) | (r > IN10.shape[0] - 1) | (c > IN10.shape[1] - 1), -1.0, v)
+    def make_offset(srtm, lim, cell=100.0, sigma=500.0):
+        """smooth field of DGM - SRTM, from the DGM area outwards; far away it is the mean difference"""
+        n = int(2 * lim / cell) + 1
+        X, Y = np.meshgrid(-lim + np.arange(n) * cell, lim - np.arange(n) * cell)
+        E, N = utm(X, Y)
+        m = (inside(E, N) > 50) & (np.abs(X) < lim - 50) & (np.abs(Y) < lim - 50)
+        d = np.zeros_like(X)
+        d[m] = dgm_at(E[m], N[m], "out") - np.vectorize(srtm)(X[m], Y[m])
+        mean = float(d[m].mean()); eps = 0.02
+        sg = sigma / cell
+        F = (ndimage.gaussian_filter(d * m, sg) + eps * mean) / (ndimage.gaussian_filter(m.astype(float), sg) + eps)
+        print("DGM - SRTM: mean %.2f m, spread %.2f m" % (mean, d[m].std()))
+        return lambda x, y: ndimage.map_coordinates(F, [(lim - np.asarray(y)) / cell, (np.asarray(x) + lim) / cell], order=1, mode="nearest")
+    off14 = make_offset(elev, OUT + 150)
+    off12 = make_offset(elev_far, FAR + 400)
+
+def terrain(X, Y, level):
+    """heights for arrays of local points (x east, y north), DHHN2016 metres"""
+    X = np.asarray(X, float); Y = np.asarray(Y, float)
+    srtm, off = (elev_far, off12 if dgm is not None else None) if level == "far" else (elev, off14 if dgm is not None else None)
+    if dgm is None:
+        return np.vectorize(srtm)(X, Y)
+    E, N = utm(X, Y)
+    t = np.clip(inside(E, N) / BLEND, 0, 1); w = t * t * (3 - 2 * t)
+    out = np.zeros_like(X)
+    m = w > 0
+    out[m] = dgm_at(E[m], N[m], level)
+    k = w < 1
+    if k.any():
+        out[k] = out[k] * w[k] + (np.vectorize(srtm)(X[k], Y[k]) + off(X[k], Y[k])) * (1 - w[k])
+    return out
+
+def grid_points(n, step, half):
+    c = np.arange(n) * step - half
+    return np.meshgrid(c, -c)            # row 0 = north
+base_elev = float(terrain([0.0], [0.0], "in")[0])
+inner = terrain(*grid_points(n_in, STEP_IN, H), "in")
+outer = terrain(*grid_points(n_out, STEP_OUT, OUT), "out")
 # make inner borders match the coarse outer grid (linear between 50 m vertices)
 ratio = int(STEP_OUT / STEP_IN)
 def fix_edge(vals):
@@ -110,11 +175,7 @@ def fix_edge(vals):
     return v
 inner[0, :] = fix_edge(inner[0, :]); inner[-1, :] = fix_edge(inner[-1, :])
 inner[:, 0] = fix_edge(inner[:, 0]); inner[:, -1] = fix_edge(inner[:, -1])
-n_far = int(2 * FAR / STEP_FAR) + 1
-far = np.zeros((n_far, n_far))
-for r in range(n_far):
-    for c in range(n_far):
-        far[r, c] = elev_far(-FAR + c * STEP_FAR, FAR - r * STEP_FAR)
+far = terrain(*grid_points(n_far, STEP_FAR, FAR), "far")
 # outer border must match the far grid (linear between 200 m vertices)
 rf = int(STEP_FAR / STEP_OUT)
 def fix_edge_far(vals, far_vals):
@@ -416,6 +477,62 @@ if ortho and os.path.exists("trees_dop.json"):
         else: trees.append((x, ground(x, -z), z, r / 2.7, 0))             # tree, crown radius 2.7 * scale
         tree_cols[len(trees) - 1] = col
     print("trees from the orthophoto", len(trees) - n0)
+
+# ---- real tree heights from the surface model DOM1 minus the terrain DGM1 (LGL-BW, flown in winter 2020) ----
+# For each tree found on the orthophoto: the highest point of DOM - DGM within its crown, roofs left out.
+# Tall, dark crowns in closed stands become conifers. A "tree" that is flat in the DOM and far from any
+# house was a dark patch in a field or meadow and goes; near houses it may have been planted since 2020
+# and keeps its size by rule.
+tree_h = {}
+if dgm is not None and tree_cols and os.path.exists("dom1.npz"):
+    dom = np.load("dom1.npz")
+    if dom["h"].shape != D1.shape or float(dom["e0"]) != DE0 or float(dom["n1"]) != DN1:
+        raise SystemExit("dom1.npz and dgm1.npz must cover the same tiles")
+    ndom = dom["h"].astype(np.float32) - D1
+    ndom[np.isnan(ndom)] = 0
+    nG = int(2 * H) + 1
+    GX, GY = np.meshgrid(np.arange(nG) - H, H - np.arange(nG))       # 1 m grid in local metres, row 0 = north
+    GE, GN = utm(GX, GY)
+    nd = ndimage.map_coordinates(ndom, cell_rc(GE, GN, 1.0), order=1, mode="nearest").reshape(nG, nG)
+    has_dom = inside(GE, GN).reshape(nG, nG) >= 0
+    del GX, GY, GE, GN, ndom
+    im = Image.new("L", (nG, nG), 0); dr = ImageDraw.Draw(im)
+    for L in lod2:
+        if len(L["fp"]) >= 3: dr.polygon([(x + H, H - y) for x, y in L["fp"]], fill=1)
+    for g, a, small in bpolys:
+        dr.polygon([(x + H, H - y) for x, y in g.exterior.coords], fill=1)
+    nd[ndimage.binary_dilation(np.asarray(im) > 0, iterations=1) | ~has_dom] = 0
+    near_house = shapely.unary_union([g.buffer(25) for g, a, small in bpolys] + [Polygon(L["fp"]).buffer(25) for L in lod2 if len(L["fp"]) >= 3])
+    shapely.prepare(near_house)
+    drop, n_con = set(), 0
+    for i in list(tree_cols):
+        x, y, z, s, t = trees[i]
+        r = s * (2.7 if t == 0 else 1.5)
+        rad = max(1.5, 0.6 * r); rf = max(1.5, r); k = int(math.ceil(rf))
+        c0, r0 = int(round(x + H)), int(round(H + z))
+        if not (k <= c0 < nG - k and k <= r0 < nG - k) or not has_dom[r0, c0]: continue
+        win = nd[r0 - k:r0 + k + 1, c0 - k:c0 + k + 1]
+        yy, xx = np.mgrid[-k:k + 1, -k:k + 1]; d2 = xx * xx + yy * yy
+        hmax = float(win[d2 <= rad * rad].max())
+        if hmax < 0.3:
+            if not in_new_quarter(x, z) and not near_house.contains(Point(x, -z)): drop.add(i)
+            continue
+        if hmax < 1.5: continue
+        hmax = min(hmax, 40.0)
+        fill = float(win[d2 <= rf * rf].mean()) / hmax                  # closed canopy: close to 1
+        c = tree_cols[i]; lum = 0.3 * (c >> 11) / 31 * 255 + 0.59 * ((c >> 5) & 63) / 63 * 255 + 0.11 * (c & 31) / 31 * 255
+        if t == 0 and hmax > 12 and fill > 0.8 and lum < 55:
+            trees[i] = (x, y, z, s, 1); n_con += 1
+        tree_h[i] = hmax
+    v = np.array(list(tree_h.values()))
+    print("tree heights from DOM1:", len(tree_h), "of", len(tree_cols), "median %.1f m, 90%% %.1f m," % (np.median(v), np.percentile(v, 90)),
+          n_con, "conifers,", len(drop), "false trees dropped")
+    if drop:
+        keep = [i for i in range(len(trees)) if i not in drop]
+        idx = {o: n for n, o in enumerate(keep)}
+        trees = [trees[i] for i in keep]
+        tree_cols = {idx[i]: c for i, c in tree_cols.items() if i in idx}
+        tree_h = {idx[i]: h for i, h in tree_h.items() if i in idx}
 print("trees", len(trees))
 
 lamps = []
@@ -432,6 +549,7 @@ data = {
     "buildings": buildings,
     "roads": roads, "areas": areas, "waterPolys": water_polys, "waterLines": water_lines,
     "trees": b64_i16(np.round(np.array(trees) * np.array([10, 10, 10, 100, 1])).reshape(-1)) if trees else "",
+    "treeH": b64_i16(np.round(np.array([tree_h.get(i, 0) for i in range(len(trees))]) * 10)) if tree_h else "",
     "treeCols": base64.b64encode(np.array([tree_cols.get(i, 0) for i in range(len(trees))], dtype="<u2").tobytes()).decode() if tree_cols else "",
     "lamps": lamps, "labels": labels,
     **({"ortho": ortho} if ortho else {}),
