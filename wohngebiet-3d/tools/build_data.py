@@ -290,8 +290,13 @@ garden_zone = garden_zone.difference(shapely.unary_union(paved)) if paved else g
 shapely.prepare(garden_zone)
 
 trees = []   # x, y(ground), z, scale*100, type (0 broadleaf, 1 conifer, 2 bush, 3 fruit tree)
+def in_new_quarter(x, z):
+    """the new quarter (built from about 2015 on), same box as inNewQuarter() in index.html"""
+    return -130 < x < 210 and -80 < z < 130 or -130 < x < 60 and -160 < z <= -80
+
 def add_tree(x, y, s, t):
     if abs(x) > H - 2 or abs(y) > H - 2: return
+    if t != 2 and in_new_quarter(x, -y): s *= 0.5      # the photos show only young trees there
     trees.append((x, ground(x, y), -y, s, t))
 
 def scatter(poly, step, prob, types, smin, smax, check=True):
@@ -354,5 +359,9 @@ data = {
     "trees": b64_i16(np.round(np.array(trees) * np.array([10, 10, 10, 100, 1])).reshape(-1)) if trees else "",
     "lamps": lamps, "labels": labels,
 }
+# corrections read off the drone photos (roof shape, ridge, colours, solar panels)
+import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from photo_overrides import apply as apply_photo_overrides
+apply_photo_overrides(buildings)
 json.dump(data, open("data.json", "w"), separators=(",", ":"), ensure_ascii=False)
 print("data.json", os.path.getsize("data.json") // 1024, "KB")
