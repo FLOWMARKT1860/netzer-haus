@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wohngebiet in 3D</title>
-<meta name="claude:search" content="Interaktives 3D-Modell eines Wohngebiets im Browser, gebaut aus offenen Kartendaten mit Gebäuden, Straßen, Bäumen, Gewässern und Gelände. Man verschiebt, dreht und zoomt die Ansicht wie in einer 3D-Karte und stellt Datum und Uhrzeit ein, um Sonnenstand und Schattenwurf zu sehen, auch nachts mit Straßenlaternen. Ähnlich einem einfachen Stadtmodell oder einer Schattensimulation.">
+<meta name="claude:search" content="Interaktives 3D-Modell eines Wohngebiets im Browser, gebaut aus offenen Kartendaten mit Gebäuden, Solaranlagen, Straßen, Bäumen, Gewässern, Gelände und Windrädern am Horizont. Man verschiebt, dreht und zoomt die Ansicht wie in einer 3D-Karte und stellt Datum und Uhrzeit ein, um Sonnenstand und Schattenwurf zu sehen, auch nachts mit Straßenlaternen. Ähnlich einem einfachen Stadtmodell oder einer Schattensimulation.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&display=swap" rel="stylesheet">
@@ -73,7 +73,7 @@ details a{color:inherit}
   <div class="head"><h2>Ansicht und Sonne</h2><button id="fold" type="button" aria-expanded="true">Sonne ausblenden</button></div>
   <div class="views" role="group" aria-label="Kamera">
     <button class="v" type="button" data-view="overview" aria-pressed="true">Übersicht</button>
-    <button class="v" type="button" data-view="point" aria-pressed="false">Dein Punkt</button>
+    <button class="v" type="button" data-view="point" aria-pressed="false">Euer Haus</button>
     <button class="v" type="button" data-view="street" aria-pressed="false">Straßenhöhe</button>
   </div>
   <div class="body">
@@ -86,7 +86,7 @@ details a{color:inherit}
     <details>
       <summary>Datenquellen und Hinweise</summary>
       <p>Gebäude, Straßen, Gewässer und Flächen: <a href="https://overturemaps.org">Overture Maps Foundation</a>, enthält Daten von © OpenStreetMap-Mitwirkenden (ODbL). Gelände: Terrain Tiles (AWS Open Data, u.&nbsp;a. SRTM).</p>
-      <p>Gebäudehöhen sind teils gemessen, teils geschätzt; Dachformen sind angenommen. Bäume sind nach Regeln gesetzt und stehen nicht an ihren echten Plätzen. Die Umgebung außerhalb des Kartenausschnitts ist schematisch.</p>
+      <p>Euer Haus ist nach euren Drohnenfotos nachgebaut. Bei den übrigen Gebäuden sind die Höhen teils gemessen, teils geschätzt, die Dachformen angenommen; Fassaden- und Dachfarben sowie Solaranlagen sind nach den Fotos verteilt, aber nicht Haus für Haus richtig. Bäume sind nach Regeln gesetzt und stehen nicht an ihren echten Plätzen. Umgebung und Windräder außerhalb des Kartenausschnitts sind schematisch.</p>
     </details>
   </div>
 </section>
@@ -100,7 +100,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 
 const $ = s => document.querySelector(s);
 const V3 = THREE.Vector3;
-const EXPECT = 687849;
+const EXPECT = 705402;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const touch = matchMedia('(pointer: coarse)').matches;
 if (touch) $('#hint').textContent = 'Ein Finger verschiebt · zwei Finger drehen und zoomen';
@@ -137,6 +137,7 @@ await new Promise(r => setTimeout(r, 20));
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping;
 const view = $('#view');
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -144,15 +145,15 @@ const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 14000);
 
 /* ---------- terrain ---------- */
 const M = data.meta, H = M.H, OUT = M.OUT;
-const tIn = i16(data.terrainIn), tOut = i16(data.terrainOut);
+const tIn = i16(data.terrainIn), tOut = i16(data.terrainOut), tFar = i16(data.terrainFar);
 function sampleGrid(t, n, step, half, x, z) {
   let c = (x + half) / step, r = (z + half) / step;
   c = clamp(c, 0, n - 1.001); r = clamp(r, 0, n - 1.001);
   const c0 = c | 0, r0 = r | 0, dc = c - c0, dr = r - r0, i = r0 * n + c0;
   return ((t[i] * (1 - dc) + t[i + 1] * dc) * (1 - dr) + (t[i + n] * (1 - dc) + t[i + n + 1] * dc) * dr) / 10;
 }
-const groundAt = (x, z) => (Math.abs(x) <= H && Math.abs(z) <= H)
-  ? sampleGrid(tIn, M.nIn, M.stepIn, H, x, z) : sampleGrid(tOut, M.nOut, M.stepOut, OUT, x, z);
+const groundAt = (x, z) => (Math.abs(x) <= H && Math.abs(z) <= H) ? sampleGrid(tIn, M.nIn, M.stepIn, H, x, z)
+  : (Math.abs(x) <= OUT && Math.abs(z) <= OUT) ? sampleGrid(tOut, M.nOut, M.stepOut, OUT, x, z) : sampleGrid(tFar, M.nFar, M.stepFar, M.FAR, x, z);
 
 function grid(t, n, step, half, skip) {
   const pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx = [];
@@ -262,27 +263,31 @@ scene.add(inner);
 
 /* schematic surroundings */
 function rand(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-{
-  const R = rand(1860), oc = document.createElement('canvas'); oc.width = oc.height = 1024;
-  const o = oc.getContext('2d'), ko = 1024 / (2 * OUT);
+function fieldTex(seed, half, count, forest) {
+  const R = rand(seed), oc = document.createElement('canvas'); oc.width = oc.height = 1024;
+  const o = oc.getContext('2d'), ko = 1024 / (2 * half);
   o.fillStyle = '#b6ca88'; o.fillRect(0, 0, 1024, 1024);
-  const FIELD = ['#b3cc7f', '#c3cc8a', '#d6cc93', '#a9c676', '#cdc68e', '#9fbe6d', '#bfd08c'];
-  for (let i = 0; i < 900; i++) {
-    const x = R() * 1024, y = R() * 1024, w = (70 + R() * 260) * ko, h = (40 + R() * 140) * ko;
-    o.save(); o.translate(x, y); o.rotate(0.35 + (R() - 0.5) * 0.5); o.fillStyle = R() < 0.1 ? '#7e9f5b' : FIELD[(R() * FIELD.length) | 0]; o.fillRect(-w / 2, -h / 2, w, h); o.restore();
+  const FIELD = ['#b3cc7f', '#c3cc8a', '#d6cc93', '#a9c676', '#cdc68e', '#9fbe6d', '#bfd08c', '#d9c48c'];
+  for (let i = 0; i < count; i++) {
+    const f = R() < forest, x = R() * 1024, y = R() * 1024, w = (f ? 150 + R() * 700 : 70 + R() * 260) * ko, h = (f ? 120 + R() * 380 : 40 + R() * 140) * ko;
+    o.save(); o.translate(x, y); o.rotate(0.35 + (R() - 0.5) * 0.5); o.fillStyle = f ? (R() < 0.5 ? '#5d8047' : '#6b8c51') : FIELD[(R() * FIELD.length) | 0]; o.fillRect(-w / 2, -h / 2, w, h); o.restore();
   }
-  const ot = new THREE.CanvasTexture(oc); ot.colorSpace = THREE.SRGBColorSpace; ot.anisotropy = 4;
-  const k0 = (OUT - H) / M.stepOut, k1 = (OUT + H) / M.stepOut;
-  const outer = new THREE.Mesh(grid(tOut, M.nOut, M.stepOut, OUT, (r, c) => r >= k0 && r < k1 && c >= k0 && c < k1), new THREE.MeshLambertMaterial({ map: ot }));
+  const t = new THREE.CanvasTexture(oc); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+{ // schematic fields around the mapped square, up to the horizon (8 km)
+  const k0 = (OUT - H) / M.stepOut, k1 = (OUT + H) / M.stepOut, f0 = (M.FAR - OUT) / M.stepFar, f1 = (M.FAR + OUT) / M.stepFar;
+  const outer = new THREE.Mesh(grid(tOut, M.nOut, M.stepOut, OUT, (r, c) => r >= k0 && r < k1 && c >= k0 && c < k1), new THREE.MeshLambertMaterial({ map: fieldTex(1860, OUT, 900, 0.1) }));
+  const far = new THREE.Mesh(grid(tFar, M.nFar, M.stepFar, M.FAR, (r, c) => r >= f0 && r < f1 && c >= f0 && c < f1), new THREE.MeshLambertMaterial({ map: fieldTex(7, M.FAR, 2600, 0.3) }));
   outer.receiveShadow = true;
-  scene.add(outer);
+  scene.add(outer, far);
 }
 
 /* ---------- buildings ---------- */
 const pal = a => a.map(h => new THREE.Color(h));
-const WALLS = pal(['#f2ede4', '#ece3d3', '#f5f0e3', '#ead9bf', '#f0e5cc', '#e3e5e2', '#f1e6da', '#e5d5bf', '#f4f1ea', '#dfe2df']);
+const WALLS = pal(['#f5f5f2', '#f3f2ee', '#f6f5f1', '#efeee9', '#f4f3ef', '#f5f5f2', '#ece5d3', '#efe3c3', '#e8e8e5', '#d8d9da', '#f2f0ea', '#e7dcc6', '#f4f4f1', '#f1efe8', '#5b5e62', '#f5f5f2']);
 const COMM = pal(['#dcdad5', '#d2d5d7', '#e3dfd6']), AGRI = pal(['#c7b597', '#b9a78b', '#d1c4aa']), SHED = pal(['#e1dcd3', '#d6d1c7']);
-const ROOFS = pal(['#9c4430', '#a64f38', '#843c2c', '#5a5754', '#4b4947', '#8a5a44', '#b0583d', '#6f6865', '#94402f']);
+const ROOFS = pal(['#3b3e42', '#404347', '#45484c', '#36393d', '#4e5155', '#3b3e42', '#5e6165', '#404347', '#b0472f', '#c4623d', '#7a4a3a', '#45484c', '#6b6e72', '#a5402c']);
 const AGROOF = pal(['#8f8a82', '#a0573f', '#7b7670']), FLATS = pal(['#9b9a96', '#8f8e8a', '#a7a49d', '#7f8b69', '#878581']);
 const wallCol = b => b.k === 1 ? COMM[b.c % 3] : b.k === 2 ? AGRI[b.c % 3] : b.k === 3 ? SHED[b.c % 2] : WALLS[b.c % WALLS.length];
 const roofCol = b => b.r ? (b.k === 2 ? AGROOF[(b.c >> 3) % 3] : ROOFS[(b.c >> 3) % ROOFS.length]) : FLATS[(b.c >> 3) % FLATS.length];
@@ -297,8 +302,26 @@ function tri(T, a, b, c, col, uv, orient) {
   if (T.U) for (const u of uv) T.U.push(u[0], u[1]);
 }
 const UP = new V3(0, 1, 0), WU = 12.8, WV = 5.8; // window texture: 4 windows x 2 floors
+/* your house and its garage, found by points inside their footprints (modelled separately below) */
+const HOME_PTS = { main: [-17.1, 8.55], garage: [-18.65, -0.05] };
+function inPoly(p, x, z) { let c = false; for (let i = 0, j = p.length / 2 - 1; i < p.length / 2; j = i++) { const xi = p[2 * i], zi = p[2 * i + 1], xj = p[2 * j], zj = p[2 * j + 1]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; }
+const homeB = data.buildings.find(b => inPoly(b.p, ...HOME_PTS.main)), garB = data.buildings.find(b => inPoly(b.p, ...HOME_PTS.garage));
+/* solar panels: one array on the sunniest long roof face, on about half of the pitched roofs, as in the photos */
+const PVb = { P: [], N: [], C: [], U: [] }, WHITE = new THREE.Color('#ffffff');
+function pvOn(A, B, C, D) { // A-B eave, D above A, C above B
+  const e = B.clone().sub(A), Lf = e.length(); e.divideScalar(Lf);
+  const mAB = A.clone().add(B).multiplyScalar(0.5), s = D.clone().add(C).multiplyScalar(0.5).sub(mAB);
+  const top = D.distanceTo(C), v0 = 0.14, v1 = 0.8, w = Math.min(Lf, top + (Lf - top) * (1 - v1)) - 1.2;
+  if (w < 2.2) return;
+  const n = new V3().crossVectors(e, s).normalize(); if (n.y < 0) n.negate();
+  const pt = (uu, vv) => mAB.clone().addScaledVector(e, uu).addScaledVector(s, vv).addScaledVector(n, 0.12);
+  const a = pt(-w / 2, v0), b = pt(w / 2, v0), c = pt(w / 2, v1), d = pt(-w / 2, v1), hg = s.length() * (v1 - v0);
+  tri(PVb, a, b, c, WHITE, [[0, 0], [w / 1.05, 0], [w / 1.05, hg / 1.75]], n); tri(PVb, a, c, d, WHITE, [[0, 0], [w / 1.05, hg / 1.75], [0, hg / 1.75]], n);
+}
+const faceSouth = f => { const n = new V3().crossVectors(f[1].clone().sub(f[0]), f[3].clone().sub(f[0])); if (n.y < 0) n.negate(); return n.normalize().z; };
 const named = [];
 for (const b of data.buildings) {
+  if (b === homeB || b === garB) continue;
   let p = b.p, n = p.length / 2, s = 0;
   for (let i = 0; i < n; i++) { const j = (i + 1) % n; s += p[2 * i] * -p[2 * j + 1] - p[2 * j] * -p[2 * i + 1]; }
   if (s < 0) { const q = []; for (let i = n - 1; i >= 0; i--) q.push(p[2 * i], p[2 * i + 1]); p = q; }
@@ -320,6 +343,11 @@ for (const b of data.buildings) {
     const R0 = ctr.clone().addScaledVector(d, -half).setY(top), R1 = ctr.clone().addScaledVector(d, half).setY(top);
     tri(RF, Q[0], Q[1], R1, rc, null, UP); tri(RF, Q[0], R1, R0, rc, null, UP);
     tri(RF, Q[2], Q[3], R0, rc, null, UP); tri(RF, Q[2], R0, R1, rc, null, UP);
+    const pvRoll = (b.c * 37 + 11) % 100;
+    if (b.k === 0 && pvRoll < 48) {
+      const fA = [Q[0], Q[1], R1, R0], fB = [Q[2], Q[3], R0, R1], zA = faceSouth(fA), zB = faceSouth(fB);
+      if (Math.max(zA, zB) > 0.2) pvOn(...(zA > zB ? fA : fB)); else { pvOn(...fA); if (pvRoll < 30) pvOn(...fB); }
+    }
     if (b.r === 2) { tri(RF, Q[1], Q[2], R1, rc, null, UP); tri(RF, Q[3], Q[0], R0, rc, null, UP); }
     else { // gable walls, set back to the wall line under the eaves
       const inn = v => { const t = ctr.clone().setY(v.y).sub(v); t.y = 0; return v.clone().addScaledVector(t.normalize(), 0.5); };
@@ -362,6 +390,91 @@ const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: winCanv
 const walls = new THREE.Mesh(geom(W), wallMat);
 const roofs = new THREE.Mesh(geom(RF), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 for (const m of [walls, roofs]) { m.castShadow = m.receiveShadow = true; scene.add(m); }
+{
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'); x.fillStyle = '#9aa3b0'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#1e2a42'; x.fillRect(2, 2, 60, 60);
+  x.strokeStyle = 'rgba(130,150,180,.35)'; for (let i = 1; i < 4; i++) { x.beginPath(); x.moveTo(2, 2 + i * 15); x.lineTo(62, 2 + i * 15); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const pv = new THREE.Mesh(geom(PVb), new THREE.MeshPhongMaterial({ map: t, specular: 0x58687a, shininess: 70, side: THREE.DoubleSide }));
+  pv.receiveShadow = true; scene.add(pv);
+}
+
+/* ---------- your house, modelled after the drone photos ---------- */
+function rectFrame(p) {
+  const v = []; for (let i = 0; i < p.length; i += 2) v.push(new THREE.Vector2(p[i], p[i + 1]));
+  const e1 = v[1].clone().sub(v[0]), e2 = v[2].clone().sub(v[1]);
+  const a = (e1.length() >= e2.length() ? e1 : e2).clone().normalize();
+  const c = new THREE.Vector2(-a.y, a.x); if (c.x > 0) c.negate();          // c points to the garden side (west)
+  const o = v.reduce((s, q) => s.add(q), new THREE.Vector2()).divideScalar(v.length);
+  return { o, a, c, L: Math.max(e1.length(), e2.length()), D: Math.min(e1.length(), e2.length()),
+    P: (u, w, y) => new V3(o.x + a.x * u + c.x * w, y, o.y + a.y * u + c.y * w),
+    dir: (u, w) => new V3(a.x * u + c.x * w, 0, a.y * u + c.y * w).normalize() };
+}
+let home = null;
+if (homeB) {
+  const F = rectFrame(homeB.p), HT = { P: [], N: [], C: [] }, L = F.L, D = F.D;
+  const white = new THREE.Color('#f4f4f1'), roofC = new THREE.Color('#3a3c3f'), dark = new THREE.Color('#44484d'), glass = new THREE.Color('#2c3136'), gdoor = new THREE.Color('#d5d6d3'), pave = new THREE.Color('#d6d7d3');
+  const quad = (A, B, C, Dd, col, o) => { tri(HT, A, B, C, col, null, o); tri(HT, A, C, Dd, col, null, o); };
+  const g = groundAt(F.o.x, F.o.y), yb = homeB.b, E = g + 6.3;
+  const nu = F.a.y < 0 ? 1 : -1, U = x => -nu * x;   // x as in photo 5: left (north) negative, right (south) positive
+  const box = (Fr, y0, y1, col) => { const k4 = [[-Fr.L / 2, -Fr.D / 2], [Fr.L / 2, -Fr.D / 2], [Fr.L / 2, Fr.D / 2], [-Fr.L / 2, Fr.D / 2]];
+    for (let i = 0; i < 4; i++) { const [u1, w1] = k4[i], [u2, w2] = k4[(i + 1) % 4]; quad(Fr.P(u1, w1, y0), Fr.P(u2, w2, y0), Fr.P(u2, w2, y1), Fr.P(u1, w1, y1), col, Fr.dir((u1 + u2) / 2, (w1 + w2) / 2)); } };
+  const hip = (Fr, Ey, pitch, ov, col) => { const hu = Fr.L / 2 + ov, hw = Fr.D / 2 + ov, h = hw * Math.tan(pitch), r = Math.max(0, (Fr.L - Fr.D) / 2);
+    const c1 = Fr.P(-hu, -hw, Ey), c2 = Fr.P(hu, -hw, Ey), c3 = Fr.P(hu, hw, Ey), c4 = Fr.P(-hu, hw, Ey), R0 = Fr.P(-r, 0, Ey + h), R1 = Fr.P(r, 0, Ey + h);
+    quad(c1, c2, R1, R0, col, UP); quad(c3, c4, R0, R1, col, UP); tri(HT, c2, c3, R1, col, null, UP); tri(HT, c4, c1, R0, col, null, UP); return h; };
+  // two full storeys, hip roof (Walmdach) in anthracite
+  const pitch = 35 * Math.PI / 180, ov = 0.5;
+  box(F, yb, E, white);
+  const rh = hip(F, E, pitch, ov, roofC);
+  // central cross gable (Zwerchgiebel) towards the garden
+  const bh = 2.3, wf = D / 2 + 0.6, gp = 42 * Math.PI / 180, gh = bh * Math.tan(gp), o2 = 0.35;
+  quad(F.P(-bh, wf, yb), F.P(bh, wf, yb), F.P(bh, wf, E), F.P(-bh, wf, E), white, F.dir(0, 1));
+  quad(F.P(-bh, D / 2, yb), F.P(-bh, wf, yb), F.P(-bh, wf, E), F.P(-bh, D / 2, E), white, F.dir(-1, 0));
+  quad(F.P(bh, D / 2, yb), F.P(bh, wf, yb), F.P(bh, wf, E), F.P(bh, D / 2, E), white, F.dir(1, 0));
+  tri(HT, F.P(-bh, wf, E), F.P(bh, wf, E), F.P(0, wf, E + gh), white, null, F.dir(0, 1));
+  const yEdge = E - o2 * Math.tan(gp), yR = E + gh + 0.06, wF = wf + 0.35, wB = D / 2 - 3.4;
+  quad(F.P(-bh - o2, wF, yEdge), F.P(0, wF, yR), F.P(0, wB, yR), F.P(-bh - o2, wB, yEdge), roofC, UP);
+  quad(F.P(bh + o2, wF, yEdge), F.P(0, wF, yR), F.P(0, wB, yR), F.P(bh + o2, wB, yEdge), roofC, UP);
+  // windows with dark raffstores and roller shutters, placed as in photo 5
+  const win = (x0, x1, y0, y1, w, col = dark) => { const u0 = U(x0), u1 = U(x1); quad(F.P(u0, w, g + y0), F.P(u1, w, g + y0), F.P(u1, w, g + y1), F.P(u0, w, g + y1), col, F.dir(0, Math.sign(w))); };
+  const winEnd = (x, w0, w1, y0, y1) => { const u = U(x); quad(F.P(u, w0, g + y0), F.P(u, w1, g + y0), F.P(u, w1, g + y1), F.P(u, w0, g + y1), dark, F.dir(Math.sign(u), 0)); };
+  const wg = D / 2 + 0.03, wb = wf + 0.03, ws = -D / 2 - 0.03;
+  win(-4.5, -2.8, 0.05, 2.3, wg); win(-1.0, 1.0, 0.05, 2.45, wb); win(2.6, 4.45, 0.05, 2.35, wg);
+  win(-4.6, -2.7, 4.2, 5.55, wg); win(-0.55, 0.65, 3.0, 5.5, wb); win(2.65, 4.55, 4.2, 5.55, wg);
+  { const s = 0.36, x = 0.12, y = 6.75; quad(F.P(U(x), wb, g + y - s), F.P(U(x + s), wb, g + y), F.P(U(x), wb, g + y + s), F.P(U(x - s), wb, g + y), dark, F.dir(0, 1)); }
+  { const yr = w => E + (D / 2 + ov - w) * Math.tan(pitch) + 0.05, a0 = U(-3.05), a1 = U(-2.45); quad(F.P(a0, 2.9, yr(2.9)), F.P(a1, 2.9, yr(2.9)), F.P(a1, 2.0, yr(2.0)), F.P(a0, 2.0, yr(2.0)), glass, UP); }
+  win(-0.5, 0.6, 0.05, 2.2, ws); win(-4.3, -3.1, 1.0, 2.3, ws); win(2.9, 4.1, 1.0, 2.3, ws);
+  win(-4.3, -3.1, 4.0, 5.3, ws); win(-0.5, 0.5, 4.0, 5.3, ws); win(2.9, 4.1, 4.0, 5.3, ws);
+  for (const [w0, w1] of [[-2.6, -1.4], [1.2, 2.4]]) { winEnd(L / 2 + 0.03, w0, w1, 1.0, 2.3); winEnd(L / 2 + 0.03, w0, w1, 4.0, 5.3); winEnd(-L / 2 - 0.03, w0, w1, 4.0, 5.3); }
+  // terrace
+  { const tc = [[-4.9, D / 2], [5.0, D / 2], [5.0, D / 2 + 3.8], [-4.9, D / 2 + 3.8]].map(([x, w]) => F.P(U(x), w, 0));
+    const ty = Math.max(...tc.map(v => groundAt(v.x, v.z))) + 0.07; for (const v of tc) v.y = ty; quad(...tc, pave, UP); }
+  // side wing with hip roof (garage) on the north side
+  if (garB) {
+    const G = rectFrame(garB.p), gg = groundAt(G.o.x, G.o.y);
+    box(G, garB.b, gg + 3.0, white); hip(G, gg + 3.0, 25 * Math.PI / 180, 0.4, roofC);
+    const sd = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([su, sw]) => ({ su, sw, d: G.dir(su, sw) })).reduce((m, v) => v.d.x > m.d.x ? v : m);
+    if (sd.su) { const uu = sd.su * (G.L / 2 + 0.03); quad(G.P(uu, -1.3, gg + 0.05), G.P(uu, 1.3, gg + 0.05), G.P(uu, 1.3, gg + 2.2), G.P(uu, -1.3, gg + 2.2), gdoor, sd.d); }
+    else { const ww = sd.sw * (G.D / 2 + 0.03); quad(G.P(-1.3, ww, gg + 0.05), G.P(1.3, ww, gg + 0.05), G.P(1.3, ww, gg + 2.2), G.P(-1.3, ww, gg + 2.2), gdoor, sd.d); }
+  }
+  const hm = new THREE.Mesh(geom(HT), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  hm.castShadow = hm.receiveShadow = true; scene.add(hm);
+  const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1.3, 12), new THREE.MeshLambertMaterial({ color: '#b9bdc1' }));
+  chimney.position.copy(F.P(U(0.7), 0, E + rh + 0.5)); chimney.castShadow = true; scene.add(chimney);
+  // the two young trees at the edge of the garden
+  const yg = new THREE.MeshLambertMaterial({ color: '#5f913f', flatShading: true }), yt = new THREE.MeshLambertMaterial({ color: '#7a6450' });
+  for (const x of [-3.6, 5.0]) {
+    const v = F.P(U(x), D / 2 + 10, 0), gy = groundAt(v.x, v.z);
+    const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 2.4, 6), yt); tr.position.set(v.x, gy + 1.2, v.z);
+    const cr = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), yg); cr.scale.set(0.85, 1.6, 0.85); cr.position.set(v.x, gy + 3.1, v.z);
+    tr.castShadow = cr.castShadow = true; scene.add(tr, cr);
+  }
+  home = {
+    labelPos: F.P(0, 0, E + rh + 3.2),
+    view: () => [F.P(U(-5), D / 2 + 30, g + 13), F.P(0, 1.5, g + 4)],
+    inPlot: (x, z) => { const dx = x - F.o.x, dz = z - F.o.y, u = dx * F.a.x + dz * F.a.y, w = dx * F.c.x + dz * F.c.y; return Math.abs(u) < L / 2 + 6 && w > -D / 2 - 2 && w < D / 2 + 12.5; },
+  };
+}
 
 /* ---------- trees ---------- */
 const trees = new THREE.Group(); scene.add(trees);
@@ -379,6 +492,7 @@ const trees = new THREE.Group(); scene.add(trees);
   let it = 0, ir = 0, ic = 0;
   for (let i = 0; i < nT; i++) {
     const x = td[i * 5] / 10, y = td[i * 5 + 1] / 10, z = td[i * 5 + 2] / 10, s = td[i * 5 + 3] / 100, t = td[i * 5 + 4];
+    if (home && home.inPlot(x, z)) continue;
     const j = ((i * 2654435761) >>> 0) / 4294967296, j2 = ((i * 40503 + 17) % 1000) / 1000;
     q.setFromAxisAngle(UP, j * 6.28);
     const col = GREEN[t][(i * 7) % GREEN[t].length];
@@ -393,9 +507,27 @@ const trees = new THREE.Group(); scene.add(trees);
       m4.compose(pos.set(x, y + cy, z), q, sc.set(r * (0.9 + j2 * 0.2), r * (t === 2 ? 0.75 : 1.05), r * (1.1 - j2 * 0.2))); rounds.setMatrixAt(ir, m4); rounds.setColorAt(ir++, col);
     }
   }
+  trunks.count = it; rounds.count = ir; cones.count = Math.max(ic, 0);
   for (const m of [rounds, cones]) { m.castShadow = true; m.receiveShadow = true; }
   trunks.castShadow = true;
   trees.add(trunks, rounds, cones);
+}
+
+/* ---------- wind turbines on the eastern horizon, as in the photos (positions schematic) ---------- */
+const rotors = [];
+{
+  const mat = new THREE.MeshLambertMaterial({ color: '#eef0f1' });
+  const towerG = new THREE.CylinderGeometry(1.4, 3.0, 1, 14).translate(0, 0.5, 0);
+  const nacG = new THREE.BoxGeometry(3.6, 3.6, 11).translate(0, 0, -1.5), bladeG = new THREE.BoxGeometry(2.2, 60, 0.5).translate(0, 30, 0);
+  for (const [az, d] of [[62, 4800], [71, 5200], [80, 4700], [89, 5500], [99, 5000]]) {
+    const r = az * Math.PI / 180, x = Math.sin(r) * d, z = -Math.cos(r) * d;
+    const t = new THREE.Group(); t.position.set(x, groundAt(x, z), z);
+    const tower = new THREE.Mesh(towerG, mat); tower.scale.y = 140;
+    const head = new THREE.Group(); head.position.y = 140; head.rotation.y = -1.22; // rotor faces the west-south-west wind
+    const rotor = new THREE.Group(); rotor.position.z = 6.5; rotor.rotation.z = az;
+    for (let i = 0; i < 3; i++) { const bl = new THREE.Mesh(bladeG, mat); bl.rotation.z = i * 2.0944; rotor.add(bl); }
+    head.add(new THREE.Mesh(nacG, mat), rotor); t.add(tower, head); scene.add(t); rotors.push(rotor);
+  }
 }
 
 /* ---------- street lamps ---------- */
@@ -449,7 +581,8 @@ const pin = new THREE.Group();
 pin.position.set(0, g00, 0); scene.add(pin);
 const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.9, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#d0432c', transparent: true, depthWrite: false }));
 ring.position.set(0, g00 + 0.25, 0); scene.add(ring);
-const pinLabel = label('Dein Punkt', true);
+const pinLabel = label(home ? 'Euer Haus' : 'Dein Punkt', true);
+if (home) { pin.visible = ring.visible = false; pinLabel.position.copy(home.labelPos); }
 
 /* ---------- light, sky and sun position ---------- */
 const sun = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -461,7 +594,7 @@ sun.shadow.camera.near = 1; sun.shadow.camera.far = 3000;
 scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xdfeeff, 0x8b8f6c, 1.0);
 scene.add(hemi);
-scene.fog = new THREE.Fog(0xcfe0ee, 1400, 6000);
+scene.fog = new THREE.Fog(0xcfe0ee, 1000, 7000);
 scene.background = new THREE.Color();
 const sunDir = new V3(0, 1, 0);
 const SKY = { day: new THREE.Color('#9cc5ea'), gold: new THREE.Color('#f0c39c'), night: new THREE.Color('#0d1729') };
@@ -506,9 +639,9 @@ function updateSun() {
   scene.background.copy(SKY.night).lerp(SKY.day, dayF).lerp(SKY.gold, warm * 0.55);
   scene.fog.color.copy(scene.background).lerp(new THREE.Color('#ffffff'), 0.18 * dayF);
   document.body.style.background = '#' + scene.background.getHexString();
-  sun.intensity = 2.5 * smooth(-0.01, 0.12, se);
+  sun.intensity = 3.0 * smooth(-0.01, 0.12, se);
   sun.color.copy(SUNC.day).lerp(SUNC.low, warm);
-  hemi.intensity = 0.2 + 0.85 * dayF;
+  hemi.intensity = 0.3 + 1.6 * dayF;
   hemi.color.copy(HEMI.night).lerp(HEMI.day, dayF);
   wallMat.emissiveIntensity = 1.1 * night;
   lampHeadMat.color.set(night > 0.3 ? '#fff1c8' : '#c9ccce');
@@ -568,7 +701,7 @@ function nearestStreet() {
 }
 const VIEWS = {
   overview: () => { const t = new V3(-120, 0, -230); t.y = groundAt(t.x, t.z); return [t.clone().add(new V3(520, 560, 760)), t]; },
-  point: () => [new V3(75, g00 + 80, 125), new V3(0, g00, 0)],
+  point: () => home ? home.view() : [new V3(75, g00 + 80, 125), new V3(0, g00, 0)],
   street: () => {
     const s = nearestStreet();
     if (!s) return VIEWS.point();
@@ -635,11 +768,14 @@ function frame(now) {
     c.left = c.bottom = -span; c.right = c.top = span; c.updateProjectionMatrix();
   }
   sun.target.position.copy(tg); sun.position.copy(tg).addScaledVector(sunDir, 1500);
-  const ps = clamp(dist / 140, 1, 9), bob = reduced ? 0 : Math.sin(now / 420) * 0.4 * ps;
-  pin.scale.setScalar(ps); pin.position.y = g00 + bob;
-  ring.scale.setScalar(ps * (reduced ? 1 : 1 + 0.25 * Math.sin(now / 300)));
-  ring.visible = dist > 40;
-  pinLabel.position.set(0, g00 + 5.6 * ps + bob, 0);
+  if (!home) {
+    const ps = clamp(dist / 140, 1, 9), bob = reduced ? 0 : Math.sin(now / 420) * 0.4 * ps;
+    pin.scale.setScalar(ps); pin.position.y = g00 + bob;
+    ring.scale.setScalar(ps * (reduced ? 1 : 1 + 0.25 * Math.sin(now / 300)));
+    ring.visible = dist > 40;
+    pinLabel.position.set(0, g00 + 5.6 * ps + bob, 0);
+  }
+  if (!reduced) for (const r of rotors) r.rotation.z -= 0.012;
   for (const s of sprites) if (s !== pinLabel) s.visible = dist < 1300;
   arrow.style.transform = `rotate(${controls.getAzimuthalAngle()}rad)`;
   renderer.render(scene, camera);

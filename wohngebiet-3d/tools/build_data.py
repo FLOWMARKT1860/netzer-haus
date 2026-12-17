@@ -62,6 +62,32 @@ def elev(x, y):
     return (m[y0, x0] * (1-dx) * (1-dy) + m[y0, x0+1] * dx * (1-dy) +
             m[y0+1, x0] * (1-dx) * dy + m[y0+1, x0+1] * dx * dy)
 
+# coarse far ring up to the horizon (z12 tiles, ~25 m pixels)
+FAR, STEP_FAR = 8000.0, 200.0
+def far_sampler():
+    z = 12; n = 2 ** z
+    txy = lambda lon, lat: ((lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    a = local_to_ll(-FAR - 600, -FAR - 600); b = local_to_ll(FAR + 600, FAR + 600)
+    x0, y1 = txy(*a); x1, y0 = txy(*b)
+    xs = range(int(x0), int(x1) + 1); ys = range(int(y0), int(y1) + 1)
+    os.makedirs("tiles12", exist_ok=True)
+    mos = np.zeros((len(ys) * 256, len(xs) * 256))
+    for i, ty in enumerate(ys):
+        for j, tx in enumerate(xs):
+            pth = f"tiles12/{tx}_{ty}.png"
+            if not os.path.exists(pth):
+                r = requests.get(f"https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{tx}/{ty}.png", timeout=60)
+                r.raise_for_status(); open(pth, "wb").write(r.content)
+            im = np.asarray(Image.open(pth).convert("RGB")).astype(np.float64)
+            mos[i*256:(i+1)*256, j*256:(j+1)*256] = im[..., 0] * 256 + im[..., 1] + im[..., 2] / 256 - 32768
+    def f(x, y):
+        fx, fy = txy(*local_to_ll(x, y))
+        px = (fx - xs[0]) * 256 - 0.5; py = (fy - ys[0]) * 256 - 0.5
+        xi, yi = int(px), int(py); dx, dy = px - xi, py - yi
+        return (mos[yi, xi] * (1-dx) * (1-dy) + mos[yi, xi+1] * dx * (1-dy) + mos[yi+1, xi] * (1-dx) * dy + mos[yi+1, xi+1] * dx * dy)
+    return f
+elev_far = far_sampler()
+
 STEP_IN, STEP_OUT = 10.0, 50.0
 n_in = int(2 * H / STEP_IN) + 1
 n_out = int(2 * OUT / STEP_OUT) + 1
@@ -84,8 +110,27 @@ def fix_edge(vals):
     return v
 inner[0, :] = fix_edge(inner[0, :]); inner[-1, :] = fix_edge(inner[-1, :])
 inner[:, 0] = fix_edge(inner[:, 0]); inner[:, -1] = fix_edge(inner[:, -1])
-inner -= base_elev; outer -= base_elev
-print("relief inner", inner.min(), inner.max(), "outer", outer.min(), outer.max())
+n_far = int(2 * FAR / STEP_FAR) + 1
+far = np.zeros((n_far, n_far))
+for r in range(n_far):
+    for c in range(n_far):
+        far[r, c] = elev_far(-FAR + c * STEP_FAR, FAR - r * STEP_FAR)
+# outer border must match the far grid (linear between 200 m vertices)
+rf = int(STEP_FAR / STEP_OUT)
+def fix_edge_far(vals, far_vals):
+    v = vals.copy()
+    for i in range(0, len(v), rf):
+        v[i] = far_vals[i // rf]
+    for i in range(0, len(v) - 1, rf):
+        a, b = v[i], v[i + rf]
+        for t in range(1, rf):
+            v[i + t] = a + (b - a) * t / rf
+    return v
+o0 = int((FAR - OUT) / STEP_FAR); o1 = int((FAR + OUT) / STEP_FAR)
+outer[0, :] = fix_edge_far(outer[0, :], far[o0, o0:o1 + 1]); outer[-1, :] = fix_edge_far(outer[-1, :], far[o1, o0:o1 + 1])
+outer[:, 0] = fix_edge_far(outer[:, 0], far[o0:o1 + 1, o0]); outer[:, -1] = fix_edge_far(outer[:, -1], far[o0:o1 + 1, o1])
+inner -= base_elev; outer -= base_elev; far -= base_elev
+print("relief inner", inner.min(), inner.max(), "outer", outer.min(), outer.max(), "far", far.min(), far.max())
 
 def ground(x, y):
     """Bilinear on the inner grid (what the browser renders)."""
@@ -132,7 +177,8 @@ for g, p in load("buildings"):
             roof = 1
             rh = short / 2 * math.tan(math.radians(25))
     else:
-        eave = min(max((h * 1.15 + 0.8) if h else 5.8, 3.2), 13)
+        # detached houses here have one or two storeys: cap outliers in the measured heights
+        eave = min(max((h * 1.15 + 0.8) if h else 5.8, 3.2), 7.4 if a < 250 else 10)
         if rect_like:
             pitch = 30 + hsh(p["id"] + "p", 16)            # 30..45 degrees
             rh = min(short / 2 * math.tan(math.radians(pitch)), 7)
@@ -299,9 +345,10 @@ for g, p in load("infrastructure"):
 
 data = {
     "meta": {"lat": LAT0, "lon": LON0, "H": H, "OUT": OUT, "stepIn": STEP_IN, "stepOut": STEP_OUT,
-             "nIn": n_in, "nOut": n_out, "baseElev": round(base_elev, 1)},
+             "nIn": n_in, "nOut": n_out, "FAR": FAR, "stepFar": STEP_FAR, "nFar": n_far, "baseElev": round(base_elev, 1)},
     "terrainIn": b64_i16(np.round(inner * 10)),
     "terrainOut": b64_i16(np.round(outer * 10)),
+    "terrainFar": b64_i16(np.round(far * 10)),
     "buildings": buildings,
     "roads": roads, "areas": areas, "waterPolys": water_polys, "waterLines": water_lines,
     "trees": b64_i16(np.round(np.array(trees) * np.array([10, 10, 10, 100, 1])).reshape(-1)) if trees else "",
