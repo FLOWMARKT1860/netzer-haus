@@ -86,6 +86,7 @@ Auf dem Hausserver gibt es ein genaues 3D-Modell unseres Hauses (mit Garage, Inn
 
 - Der Hausserver schreibt die Datei `lokal/haeuser.json` neben `index.html` (Skript `wohngebiet_haeuser.py` der Haussteuerung: öffnet das 3D-Haus unsichtbar in Chrome und liest die fertigen Dreiecke, Materialien und Texturen aus).
 - `haeuser.js` lädt sie. Darin steht eine Matrix vom Hausmodell in die lokalen Meter hier und je ein Punkt in jedem ersetzten Gebäude. Die ersetzten Gebäude bleiben als Wände für das Skateboard erhalten.
+- Die Lage: Die Hauskoordinate des 3D-Hauses ist nur auf einige Meter genau. Das Skript verschiebt die drei Häuser deshalb gemeinsam so, dass ihre Außenwände auf den Umrissen aus Kataster und LoD2 liegen. Beim ersten Export waren das 4,8 m; danach liegt jedes Gebäude auf 0,1–0,45 m und unter 1° auf seinem Umriss. Die Höhe kommt aus dem DGM, auf dem beide Modelle stehen.
 - Ohne die Datei, also hier im Repository und im Artefakt, bleibt alles wie bisher.
 - Die Datei gehört nicht ins Repository (Grundrisse, Baugesuche der Nachbarn). `.gitignore` schließt `lokal/` aus.
 
