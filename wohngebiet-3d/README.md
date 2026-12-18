@@ -31,6 +31,7 @@ Aufbau, damit später ein Auto dazukommen kann:
 | `skateboard.js` | Fahrer und Brett, Arcade-Physik, Tricks. Die Schnittstelle eines Fahrzeugs steht oben in der Datei |
 | `index.html` | sammelt beim Bauen der Szene Wände, Stämme, Büsche und Pfosten und reicht sie als `world` an `fahren.js` |
 | `strassen.js` | die Straßen als 3D-Flächen; liefert dem Spiel `heightAt(x, z)` (Höhe der Oberfläche) und `kindAt(x, z)` (Belag) |
+| `haeuser.js` | lädt detaillierte Häuser aus `lokal/haeuser.json`, wenn es die Datei gibt (siehe unten) |
 
 Ein neues Fahrzeug ist ein weiteres Modul mit derselben Schnittstelle, eingetragen in `VEHICLES` in `fahren.js`.
 
@@ -55,7 +56,7 @@ Gebaut wie Straßen in Baden-Württemberg gebaut werden (RASt 06, Regelquerschni
 | Baumhöhen, Aussortieren falscher Bäume | LGL-BW DOM1 minus DGM1, gleiche Kacheln | `tools/dgm_import.py`, `tools/build_data.py` |
 | Straßenquerschnitte, Borde, Rinnen, Ausstattung | LGL-BW DOP20 (vermessen), Overture/OSM-Straßenachsen, Regelquerschnitte | `tools/streets.py` |
 | Fassadenfarben, Dächer neuer Häuser | eigene Drohnenfotos | `tools/photo_overrides.py` |
-| Unser Haus (mit Garage) | eigene Drohnenfotos, Maße aus LoD2 | von Hand in `index.html` |
+| Unser Haus (mit Garage) | eigene Drohnenfotos, Maße aus LoD2 | von Hand in `index.html`; auf dem Hausserver ersetzt durch dessen 3D-Haus (siehe unten) |
 
 Lizenzen: LGL-BW unter Datenlizenz Deutschland – Namensnennung 2.0; OpenStreetMap unter ODbL. Die Nachweise stehen auf der Seite unter „Datenquellen und Hinweise“.
 
@@ -79,6 +80,15 @@ Danach in `index.html` die Konstante `EXPECT` auf die neue Größe von `data.jso
 
 Benötigt werden Python 3 mit numpy, scipy, shapely 2, pyproj, lxml, Pillow, requests und pyarrow.
 
+## Detaillierte Häuser vom Hausserver
+
+Auf dem Hausserver gibt es ein genaues 3D-Modell unseres Hauses (mit Garage, Innenausbau, Rollläden, PV) und der zwei Nachbarhäuser auf den Bauplätzen 5 und 12. Wo die Seite dort läuft, zeigt sie diese Häuser statt der LoD2-Gebäude und des handgebauten Hauses:
+
+- Der Hausserver schreibt die Datei `lokal/haeuser.json` neben `index.html` (Skript `wohngebiet_haeuser.py` der Haussteuerung: öffnet das 3D-Haus unsichtbar in Chrome und liest die fertigen Dreiecke, Materialien und Texturen aus).
+- `haeuser.js` lädt sie. Darin steht eine Matrix vom Hausmodell in die lokalen Meter hier und je ein Punkt in jedem ersetzten Gebäude. Die ersetzten Gebäude bleiben als Wände für das Skateboard erhalten.
+- Ohne die Datei, also hier im Repository und im Artefakt, bleibt alles wie bisher.
+- Die Datei gehört nicht ins Repository (Grundrisse, Baugesuche der Nachbarn). `.gitignore` schließt `lokal/` aus.
+
 ## Koordinaten
 
 - Lokales System in Metern um 48.00198 N / 9.50019 E (`LAT0`/`LON0`): x nach Osten, z nach Süden (three.js), y nach oben.
@@ -90,10 +100,7 @@ Benötigt werden Python 3 mit numpy, scipy, shapely 2, pyproj, lxml, Pillow, req
 
 ## Offen / nächste Schritte
 
-- Fotorealistisches Modell von unserem Haus und den zwei Nachbarhäusern (liegt lokal unter `http://192.168.178.94:8080/haus/`) einbauen:
-  1. Die Modelldatei (GLB oder Splat) nach `wohngebiet-3d/` kopieren.
-  2. Ausrichtung, Maßstab und Lage an den LoD2-Grundrissen und Dächern der drei Häuser abgleichen.
-  3. Dort die Häuser aus LoD2 und das handgebaute Haus ausblenden.
+- Gärten der drei Häuser aus dem 3D-Haus übernehmen (Flächen, Hecken, Bäume). Dafür müssen die Geländehöhen des Gartenplans ins Gelände hier.
 - Solaranlage auf der Ostseite unseres Dachs? Im Luftbild 2025 sind dunkle Module zu sehen, noch nicht bestätigt.
 - Weitere LGL-Daten: DOP20 für Kachel 535/5316 (Luftbild auch im Westen).
 - Fahrspiel, nächste Stufen: Auto als zweiter Modus, Spielziele (z. B. Strecken, Sammelpunkte), Grinds an Bordsteinen.
